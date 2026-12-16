@@ -13,7 +13,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify commit and tag signature
         run: |
           git config --global gpg.ssh.allowedSignersFile "$PWD/.github/trusted-signers"
