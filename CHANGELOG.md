@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-16
+
+- Vendored core CLI UTF-8 fix for Windows consoles.
+
 ## 0.2.0 — 2026-12-16
 
 - Knowledge Vault v0.2 actions: `journal_search`, `journal_rules`, `journal_export`,

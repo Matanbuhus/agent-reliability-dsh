@@ -10,6 +10,12 @@ from .gate import EditGate
 from .integrity import IntegrityGuard
 from .journal import ErrorJournal
 
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 
 def _out(obj) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=2))
