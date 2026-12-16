@@ -27,6 +27,7 @@ jobs:
           path: .
           format: cyclonedx-json
           output-file: sbom.cyclonedx.json
+          upload-release-assets: false
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
