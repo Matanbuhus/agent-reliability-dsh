@@ -35,6 +35,16 @@ class AuditLog:
         self.head_file = self.dir / "head.json"
         self.public_key_file = self.dir / "public_key.pem"
         kp = private_key_path or signing.default_key_path()
+        if not kp:
+            try:
+                from .security import load_security
+                cfg = load_security(self.root)
+                val = (cfg.get("audit") or {}).get("signing_key")
+                if val:
+                    p = Path(str(val))
+                    kp = p if p.is_absolute() else (self.root / p)
+            except Exception:
+                pass
         self.private_key_path = Path(kp) if kp else None
 
     @staticmethod
@@ -143,14 +153,15 @@ class AuditLog:
                     errors.append("head anchor mismatch")
             elif h.get("seq") != -1 and h.get("hash") != GENESIS:
                 errors.append("head anchor mismatch")
-        signed_recs = [r for r in recs if r.get("sig")]
-        if signed_recs:
+        first_signed = next((i for i, r in enumerate(recs) if r.get("sig")), None)
+        if first_signed is not None:
             if not signing.AVAILABLE:
                 errors.append("signed audit records present but cryptography is not installed")
             elif not self.public_key_file.exists():
                 errors.append("signed audit records present but public_key.pem is missing")
             else:
-                for i, r in enumerate(recs):
+                for i in range(first_signed, len(recs)):
+                    r = recs[i]
                     if not r.get("sig"):
                         errors.append(f"record {i}: missing signature")
                         continue

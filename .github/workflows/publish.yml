@@ -5,7 +5,7 @@ on:
     types: [published]
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
   attestations: write
 
@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify commit and tag signature
+        run: |
+          git config --global gpg.ssh.allowedSignersFile "$PWD/.github/trusted-signers"
+          git verify-commit HEAD --raw
+          git verify-tag "${GITHUB_REF_NAME}" --raw
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -37,6 +42,10 @@ jobs:
         with:
           subject-path: "*.tgz"
           sbom-path: "sbom.cyclonedx.json"
+      - name: Upload SBOM to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" sbom.cyclonedx.json --clobber
       - name: Publish to npm with provenance
         run: npm publish --provenance --access public
         env:

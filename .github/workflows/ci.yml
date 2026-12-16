@@ -10,6 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify commit signature
+        if: github.event_name == 'push'
+        run: |
+          git config --global gpg.ssh.allowedSignersFile "$PWD/.github/trusted-signers"
+          git verify-commit HEAD --raw
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
