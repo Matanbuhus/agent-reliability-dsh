@@ -20,7 +20,7 @@ jobs:
           git fetch --force --tags origin
           git verify-commit HEAD --raw
           git verify-tag "${GITHUB_REF_NAME}" --raw
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"

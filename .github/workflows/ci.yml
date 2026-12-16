@@ -15,7 +15,7 @@ jobs:
         run: |
           git config --global gpg.ssh.allowedSignersFile "$PWD/.github/trusted-signers"
           git verify-commit HEAD --raw
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - run: node --check index.js
