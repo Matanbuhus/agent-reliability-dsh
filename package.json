@@ -2,6 +2,14 @@
   "name": "agent-reliability-dsh",
   "version": "0.4.0",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Matanbuhus/agent-reliability-dsh.git"
+  },
+  "homepage": "https://github.com/Matanbuhus/agent-reliability-dsh#readme",
+  "bugs": {
+    "url": "https://github.com/Matanbuhus/agent-reliability-dsh/issues"
+  },
   "description": "Agent reliability layer for DeepSeek Harness: error journal, edit gate (auto-backup + verify + audit) and hash-chained integrity history.",
   "type": "module",
   "main": "index.js",
