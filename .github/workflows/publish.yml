@@ -17,6 +17,7 @@ jobs:
       - name: Verify commit and tag signature
         run: |
           git config --global gpg.ssh.allowedSignersFile "$PWD/.github/trusted-signers"
+          git fetch --force --tags origin
           git verify-commit HEAD --raw
           git verify-tag "${GITHUB_REF_NAME}" --raw
       - uses: actions/setup-node@v4
