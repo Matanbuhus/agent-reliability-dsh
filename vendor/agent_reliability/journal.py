@@ -17,6 +17,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -26,6 +27,24 @@ from .redaction import redact_secrets
 ACTIVE_MIN = 10
 ACTIVE_MAX = 20
 SIM_THRESHOLD = 0.5
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write via temp file + fsync + os.replace so a crash never leaves a torn index."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _tokens(text: str) -> set:
@@ -113,8 +132,7 @@ class ErrorJournal:
     def _write(self, items: Iterable[Dict[str, Any]]) -> None:
         items = list(items)
         self.dir.mkdir(parents=True, exist_ok=True)
-        with self.index_json.open("w", encoding="utf-8") as f:
-            json.dump(items, f, ensure_ascii=False, indent=1)
+        _atomic_write_text(self.index_json, json.dumps(items, ensure_ascii=False, indent=1))
         self._render_index(items)
         self._render_archive(items)
         try:
@@ -165,7 +183,7 @@ class ErrorJournal:
                 "| %s | %s | %s | %s |"
                 % (e["id"], e.get("cat", ""), e.get("symptom", ""), e.get("rule", ""))
             )
-        self.index_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        _atomic_write_text(self.index_md, "\n".join(lines) + "\n")
 
     def _render_archive(self, items: List[Dict[str, Any]]) -> None:
         archived = [e for e in items if not self._active(e)]
@@ -183,7 +201,7 @@ class ErrorJournal:
                 "| %s | %s | %s | %s | %s |"
                 % (e["id"], e.get("cat", ""), e.get("symptom", ""), e.get("rule", ""), status)
             )
-        self.archive_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        _atomic_write_text(self.archive_md, "\n".join(lines) + "\n")
 
     # ------------------------------------------------------------------ FTS index
     def _reindex(self, items: Optional[List[Dict[str, Any]]] = None) -> None:
@@ -311,6 +329,66 @@ class ErrorJournal:
         self._write(items)
         self.audit.log("journal_add", eid, {"status": status, "active": bool(active), "category": category})
         return rec
+
+    def add_many(
+        self,
+        records: Iterable[Dict[str, Any]],
+        active: bool = False,
+        status: str = "proposed",
+    ) -> List[Dict[str, Any]]:
+        """Bulk-add records with one index write (atomic) and one FTS reindex.
+
+        Each item needs category, symptom, cause, rule; optional where, quote, source.
+        This avoids O(n^2) rewrites when importing thousands of proposed candidates.
+        """
+        if status not in ("proposed", "confirmed", "rejected"):
+            raise ValueError("status must be proposed, confirmed or rejected")
+        if status != "confirmed":
+            active = False
+        items = self._read()
+        existing_ids = {e.get("id") for e in items}
+        n = len(items) + 1
+        today = _dt.date.today().isoformat()
+        created: List[Dict[str, Any]] = []
+        for raw in records:
+            r = dict(raw)
+            if not (r.get("category") and r.get("symptom") and r.get("cause") and r.get("rule")):
+                raise ValueError("category, symptom, cause and rule are required")
+            category = redact_secrets(str(r["category"]))
+            symptom = redact_secrets(str(r["symptom"]))
+            cause = redact_secrets(str(r["cause"]))
+            rule = redact_secrets(str(r["rule"]))
+            where = redact_secrets(str(r.get("where", "")))
+            quote = redact_secrets(str(r.get("quote", "")))
+            source = redact_secrets(str(r.get("source", "")))
+            eid = "E-%03d" % n
+            while eid in existing_ids:
+                n += 1
+                eid = "E-%03d" % n
+            existing_ids.add(eid)
+            rec: Dict[str, Any] = {
+                "id": eid, "cat": category, "symptom": symptom, "cause": cause, "rule": rule,
+                "where": where, "quote": quote or "", "source": source or "", "date": today,
+                "file": str(self.dir / f"{eid}.md"), "active": bool(active), "status": status,
+                "uses": 0, "merged_from": [],
+            }
+            body = (
+                f"### {eid}\n\n"
+                f"**Type:** {category}\n**Where:** {where}\n**Source:** {source or '-'}\n"
+                f"**Date:** {today}\n**Status:** {status}\n\n"
+                f"**Symptom:** {symptom}\n\n**Cause:** {cause}\n\n**Rule:** {rule}\n\n"
+                f"**Quote:** {quote or '-'}\n"
+            )
+            self.dir.mkdir(parents=True, exist_ok=True)
+            (self.dir / f"{eid}.md").write_text(body, encoding="utf-8")
+            items.append(rec)
+            created.append(rec)
+            self.audit.log("journal_add", eid, {"status": status, "active": bool(active), "category": category})
+            n += 1
+        if created:
+            self._enforce_active(items)
+            self._write(items)
+        return created
 
     def confirm(self, ids, confirm: bool = False, activate: bool = True) -> List[Dict[str, Any]]:
         """Confirm proposed records; activation requires explicit confirm=True."""

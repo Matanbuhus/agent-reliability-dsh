@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 — 2026-12-17
+
+- Vendored core 0.7.0 (bulk journal import, atomic index writes).
+- All prior DSH approval/MCP/protected-path hardening included.
+
 ## 0.6.0 — 2026-12-17
 
 - Signed commits/tags + CI signature verification; SBOM release asset; CodeQL/Dependabot.
