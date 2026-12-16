@@ -34,7 +34,7 @@ jobs:
           output-file: sbom.cyclonedx.json
           upload-release-assets: false
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "*.tgz"
       - name: Attest SBOM
