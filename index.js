@@ -147,6 +147,27 @@ function buildCliArgs(args, root) {
     case 'journal_add':
       out.push('journal', 'add', '--root', root, '--cat', String(args.category || ''), '--symptom', String(args.symptom || ''), '--cause', String(args.cause || ''), '--rule', String(args.rule || ''))
       if (args.where) out.push('--where', String(args.where))
+      if (args.quote) out.push('--quote', String(args.quote))
+      if (args.source) out.push('--source', String(args.source))
+      if (args.status) out.push('--status', String(args.status))
+      break
+    case 'journal_confirm':
+      out.push('journal', 'confirm', '--root', root, '--ids', String(args.ids || ''))
+      if (args.confirm) out.push('--confirm')
+      if (args.no_activate) out.push('--no-activate')
+      break
+    case 'journal_use':
+      out.push('journal', 'use', '--root', root, '--ids', String(args.ids || ''))
+      if (args.count !== undefined) out.push('--count', String(args.count))
+      break
+    case 'journal_reject':
+      out.push('journal', 'reject', '--root', root, '--ids', String(args.ids || ''))
+      break
+    case 'audit_verify':
+      out.push('audit', 'verify', '--root', root)
+      break
+    case 'audit_tail':
+      out.push('audit', 'tail', '--root', root, '--n', String(args.limit !== undefined ? args.limit : 20))
       break
     case 'journal_compact':
       out.push('journal', 'compact', '--root', root)
@@ -197,6 +218,7 @@ function buildCliArgs(args, root) {
       break
     case 'gate_rollback':
       out.push('gate', 'rollback', '--root', root, '--file', String(args.file || ''))
+      if (args.confirm) out.push('--confirm')
       break
     case 'gate_status':
       out.push('gate', 'status', '--root', root)
@@ -224,6 +246,7 @@ function buildCliArgs(args, root) {
       break
     case 'guard_history_restore':
       out.push('guard', 'history-restore', '--root', root, '--index', String(args.index ?? ''), '--to', String(args.to || ''))
+      if (args.confirm) out.push('--confirm')
       break
     default:
       throw new Error(`unknown action: ${String(action)}`)
@@ -275,7 +298,7 @@ export function apply(ctx, rawConfig = {}) {
   // -- one tool for all actions ---------------------------------------------
   ctx.tools.register(defineTool({
     name: 'agent_reliability',
-    description: 'Agent reliability layer: error journal / Knowledge Vault (active rules, FTS search, golden rules export, trainer with optional LLM command, git/chat import), edit gate (backup/verify/audit/rollback) and hash-chained integrity history. Use action=journal_load before tasks, journal_add after fixing a mistake, journal_search to find past errors, gate_verify + gate_audit after editing .py, guard_* for protected memory files.',
+    description: 'Agent reliability layer: error journal / Knowledge Vault (active rules, FTS search, golden rules export, trainer with optional LLM command, git/chat import, proposed/confirmed statuses, quote/source grounding, usage counters), edit gate (backup/verify/audit/rollback) and hash-chained integrity history. Use action=journal_load before tasks, journal_add after fixing a mistake, journal_search to find past errors, journal_confirm only after explicit user approval, gate_verify + gate_audit after editing .py, guard_* for protected memory files.',
     parameters: {
       action: {
         type: 'string',
@@ -284,6 +307,8 @@ export function apply(ctx, rawConfig = {}) {
           'journal_load', 'journal_add', 'journal_compact',
           'journal_search', 'journal_rules', 'journal_export', 'journal_trainer',
           'journal_from_git', 'journal_from_chat',
+          'journal_confirm', 'journal_use', 'journal_reject',
+          'audit_verify', 'audit_tail',
           'gate_begin', 'gate_verify', 'gate_rollback', 'gate_status', 'gate_audit',
           'guard_snapshot', 'guard_verify', 'guard_history_save', 'guard_history_verify',
           'guard_history_list', 'guard_history_restore',
@@ -314,6 +339,13 @@ export function apply(ctx, rawConfig = {}) {
       max_per_chat: { type: 'integer', description: 'Max candidates per chat for journal_from_chat (default 2).' },
       llm_cmd: { type: 'string', description: 'Optional shell command for LLM-generated trainer exercises (reads prompt from stdin, prints answer).' },
       limit: { type: 'integer', description: 'Limit for journal_search / journal_trainer / journal_from_git / journal_from_chat.' },
+      quote: { type: 'string', description: 'Verbatim source quote supporting a journal entry (journal_add).' },
+      source: { type: 'string', description: 'Source file/chat/URL for a journal entry (journal_add).' },
+      status: { type: 'string', enum: ['proposed', 'confirmed', 'rejected'], description: 'Initial status for journal_add; only confirmed entries may be active.' },
+      ids: { type: 'string', description: 'Comma-separated entry ids for journal_confirm / journal_use / journal_reject.' },
+      confirm: { type: 'boolean', description: 'Explicit user confirmation for journal_confirm (required) and destructive actions.' },
+      count: { type: 'integer', description: 'Increment for journal_use (default 1).' },
+      no_activate: { type: 'boolean', description: 'For journal_confirm: confirm without adding to the active window.' },
     },
     output: {
       schema: { type: 'string' },

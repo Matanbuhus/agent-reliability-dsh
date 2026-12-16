@@ -19,13 +19,19 @@ One tool `agent_reliability` with `action`:
 `journal_load`, `journal_add`, `journal_compact`,
 `journal_search`, `journal_rules`, `journal_export`, `journal_trainer`,
 `journal_from_git`, `journal_from_chat`,
+`journal_confirm`, `journal_use`, `journal_reject`,
+`audit_verify`, `audit_tail`,
 `gate_begin`, `gate_verify`, `gate_rollback`, `gate_status`, `gate_audit`,
 `guard_snapshot`, `guard_verify`, `guard_history_save`, `guard_history_verify`,
 `guard_history_list`, `guard_history_restore`.
 
 Common parameters: `file`, `run`, `cwd`, `timeout`, `category`, `symptom`, `cause`,
 `rule`, `where`, `max_active`, `threshold`, `watch`, `note`, `index`, `to`,
-`query`, `output`, `active_only`, `repo`, `path`, `max_per_chat`, `llm_cmd`, `limit`.
+`query`, `output`, `active_only`, `repo`, `path`, `max_per_chat`, `llm_cmd`, `limit`,
+`quote`, `source`, `status`, `ids`, `confirm`, `count`, `no_activate`.
+
+Destructive actions (`gate_rollback`, `guard_history_restore`) and `journal_confirm`
+require `confirm: true`; without it the CLI rejects the action.
 
 State lives in `<workspace>/.agent_reliability/`. The Python core is bundled under
 `vendor/agent_reliability`; the plugin calls it with `python -m agent_reliability`.

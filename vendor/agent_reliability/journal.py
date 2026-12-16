@@ -20,6 +20,9 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from .audit import AuditLog
+from .redaction import redact_secrets
+
 ACTIVE_MIN = 10
 ACTIVE_MAX = 20
 SIM_THRESHOLD = 0.5
@@ -41,6 +44,24 @@ def _similarity(a: Dict[str, Any], b: Dict[str, Any]) -> float:
 def _num(eid: str) -> int:
     digits = re.sub(r"\D", "", str(eid))
     return int(digits) if digits else 0
+
+
+def _norm_text(text: str) -> str:
+    t = (text or "").replace("ё", "е").replace("Ё", "Е")
+    t = re.sub(r"\s+", " ", t)
+    return t.strip().lower()
+
+
+def quote_in_source(quote: str, source_text: str) -> bool:
+    """True when quote occurs in source_text after whitespace/case normalization."""
+    q = _norm_text(quote)
+    return bool(q) and q in _norm_text(source_text)
+
+
+def _parse_ids(ids) -> List[str]:
+    if isinstance(ids, str):
+        return [x.strip() for x in ids.split(",") if x.strip()]
+    return [str(x).strip() for x in (ids or []) if str(x).strip()]
 
 
 def _llm_command(command: str, prompt: str, timeout: int = 120) -> str:
@@ -80,6 +101,7 @@ class ErrorJournal:
         self.index_md = self.dir / "INDEX.md"
         self.archive_md = self.dir / "ARCHIVE.md"
         self.fts_db = self.dir / "fts.sqlite3"
+        self.audit = AuditLog(self.root, meta_dir)
 
     # ------------------------------------------------------------------ storage
     def _read(self) -> List[Dict[str, Any]]:
@@ -104,6 +126,10 @@ class ErrorJournal:
     @staticmethod
     def _active(e: Dict[str, Any]) -> bool:
         return bool(e.get("active", True))
+
+    @staticmethod
+    def _status(e: Dict[str, Any]) -> str:
+        return str(e.get("status") or ("confirmed" if e.get("active", True) else "proposed"))
 
     def _entry_path(self, e: Dict[str, Any]) -> Path:
         p = self.dir / f"{e.get('id', '')}.md"
@@ -209,7 +235,17 @@ class ErrorJournal:
     def stats(self) -> Dict[str, int]:
         items = self._read()
         active = sum(1 for e in items if self._active(e))
-        return {"total": len(items), "active": active, "archived": len(items) - active}
+        status_counts = {"proposed": 0, "confirmed": 0, "rejected": 0}
+        for e in items:
+            st = self._status(e)
+            if st in status_counts:
+                status_counts[st] += 1
+        return {
+            "total": len(items),
+            "active": active,
+            "archived": len(items) - active,
+            **status_counts,
+        }
 
     def add(
         self,
@@ -219,9 +255,25 @@ class ErrorJournal:
         rule: str,
         where: str = "",
         active: bool = True,
+        quote: str = "",
+        source: str = "",
+        status: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not (category and symptom and cause and rule):
             raise ValueError("category, symptom, cause and rule are required")
+        if status is None:
+            status = "confirmed" if active else "proposed"
+        if status not in ("proposed", "confirmed", "rejected"):
+            raise ValueError("status must be proposed, confirmed or rejected")
+        if status != "confirmed":
+            active = False
+        category = redact_secrets(str(category))
+        symptom = redact_secrets(str(symptom))
+        cause = redact_secrets(str(cause))
+        rule = redact_secrets(str(rule))
+        where = redact_secrets(str(where))
+        quote = redact_secrets(str(quote))
+        source = redact_secrets(str(source))
         items = self._read()
         n = len(items) + 1
         eid = "E-%03d" % n
@@ -236,22 +288,86 @@ class ErrorJournal:
             "cause": cause,
             "rule": rule,
             "where": where,
+            "quote": quote or "",
+            "source": source or "",
             "date": today,
             "file": str(self.dir / f"{eid}.md"),
             "active": bool(active),
+            "status": status,
+            "uses": 0,
             "merged_from": [],
         }
         body = (
             f"### {eid}\n\n"
-            f"**Type:** {category}\n**Where:** {where}\n**Date:** {today}\n\n"
-            f"**Symptom:** {symptom}\n\n**Cause:** {cause}\n\n**Rule:** {rule}\n"
+            f"**Type:** {category}\n**Where:** {where}\n**Source:** {source or '-'}\n"
+            f"**Date:** {today}\n**Status:** {status}\n\n"
+            f"**Symptom:** {symptom}\n\n**Cause:** {cause}\n\n**Rule:** {rule}\n\n"
+            f"**Quote:** {quote or '-'}\n"
         )
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / f"{eid}.md").write_text(body, encoding="utf-8")
         items.append(rec)
         self._enforce_active(items)
         self._write(items)
+        self.audit.log("journal_add", eid, {"status": status, "active": bool(active), "category": category})
         return rec
+
+    def confirm(self, ids, confirm: bool = False, activate: bool = True) -> List[Dict[str, Any]]:
+        """Confirm proposed records; activation requires explicit confirm=True."""
+        if not confirm:
+            raise PermissionError("confirmation required: pass confirm=True (CLI --confirm)")
+        wanted = set(_parse_ids(ids))
+        if not wanted:
+            raise ValueError("ids are required")
+        items = self._read()
+        changed: List[Dict[str, Any]] = []
+        for e in items:
+            if e["id"] in wanted:
+                e["status"] = "confirmed"
+                e["confirmed_at"] = _dt.datetime.now().isoformat(timespec="seconds")
+                if activate:
+                    e["active"] = True
+                changed.append(e)
+        if changed:
+            self._enforce_active(items)
+            self._write(items)
+            self.audit.log("journal_confirm", ",".join(sorted(wanted)), {"count": len(changed), "activate": activate})
+        return changed
+
+    def use(self, ids, count: int = 1) -> List[Dict[str, Any]]:
+        """Increment usage counters for rules (proof they are applied)."""
+        wanted = set(_parse_ids(ids))
+        if not wanted:
+            raise ValueError("ids are required")
+        inc = max(0, int(count))
+        items = self._read()
+        changed: List[Dict[str, Any]] = []
+        for e in items:
+            if e["id"] in wanted:
+                e["uses"] = int(e.get("uses", 0)) + inc
+                e["last_used"] = _dt.date.today().isoformat()
+                changed.append(e)
+        if changed:
+            self._write(items)
+            self.audit.log("journal_use", ",".join(sorted(wanted)), {"count": len(changed), "increment": inc})
+        return changed
+
+    def reject(self, ids) -> List[Dict[str, Any]]:
+        """Reject proposed/candidate records and keep them out of the active window."""
+        wanted = set(_parse_ids(ids))
+        if not wanted:
+            raise ValueError("ids are required")
+        items = self._read()
+        changed: List[Dict[str, Any]] = []
+        for e in items:
+            if e["id"] in wanted:
+                e["status"] = "rejected"
+                e["active"] = False
+                changed.append(e)
+        if changed:
+            self._write(items)
+            self.audit.log("journal_reject", ",".join(sorted(wanted)), {"count": len(changed)})
+        return changed
 
     def compact(
         self,
@@ -267,6 +383,7 @@ class ErrorJournal:
         archived = self._enforce_active(items, max_active)
         self._write(items)
         stats = self.stats()
+        self.audit.log("journal_compact", "journal", {"merged": merged, "moved": archived, "active": stats["active"]})
         return {
             "total": stats["total"],
             "active": stats["active"],
@@ -343,7 +460,7 @@ class ErrorJournal:
             lines.append(f"- **{e['id']}** [{e.get('cat', '')}]: {e.get('rule', '')}{mark}")
         if len(lines) == 2:
             lines.append("_Правил пока нет._")
-        return "\n".join(lines) + "\n"
+        return redact_secrets("\n".join(lines) + "\n")
 
     def export_markdown(self, include_archived: bool = True) -> str:
         items = self._read()
@@ -354,7 +471,8 @@ class ErrorJournal:
         lines.append(f"*Записей: {len(items)}. Активное окно: {ACTIVE_MIN}-{ACTIVE_MAX}.*")
         lines.append("")
         for e in items:
-            status = "активное" if self._active(e) else "архив"
+            status = self._status(e)
+            active = "активное" if self._active(e) else "архив"
             lines.append(f"## {e.get('id', '')} — {e.get('cat', '')} — {e.get('date', '')}")
             lines.append("")
             lines.append(f"- **Симптом:** {e.get('symptom', '')}")
@@ -362,9 +480,13 @@ class ErrorJournal:
             lines.append(f"- **Правило:** {e.get('rule', '')}")
             if e.get("where"):
                 lines.append(f"- **Где:** {e.get('where', '')}")
-            lines.append(f"- **Статус:** {status}")
+            if e.get("source"):
+                lines.append(f"- **Источник:** {e.get('source', '')}")
+            if e.get("quote"):
+                lines.append(f"- **Цитата:** {e.get('quote', '')}")
+            lines.append(f"- **Статус:** {status} ({active}), использований: {e.get('uses', 0)}")
             lines.append("")
-        return "\n".join(lines).rstrip() + "\n"
+        return redact_secrets("\n".join(lines).rstrip() + "\n")
 
     def trainer_markdown(
         self,
@@ -400,7 +522,7 @@ class ErrorJournal:
                 continue
             lines.extend(self._template_exercise(n, e))
             lines.append("")
-        return "\n".join(lines).rstrip() + "\n"
+        return redact_secrets("\n".join(lines).rstrip() + "\n")
 
     def _template_exercise(self, n: int, e: Dict[str, Any]) -> List[str]:
         out = [
@@ -483,7 +605,10 @@ class ErrorJournal:
                 where = f"{chat_id}#msg{i}"
                 if where in existing:
                     continue
-                rec = self.add("chat", snip[:300], cause[:1000], rule[:500], where=where, active=False)
+                rec = self.add(
+                    "chat", snip[:300], cause[:1000], rule[:500], where=where,
+                    active=False, quote=snip[:500], source=str(f),
+                )
                 added.append(rec)
                 existing.add(where)
                 per += 1
@@ -568,6 +693,8 @@ class ErrorJournal:
                 f"Проверить и перенести урок из коммита {sha}: {subject[:200]}",
                 where=sha,
                 active=False,
+                quote=subject[:500],
+                source=f"git:{sha}",
             )
             added.append(rec)
             existing.add(sha)

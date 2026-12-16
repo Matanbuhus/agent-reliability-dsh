@@ -38,7 +38,8 @@ def main(argv=None) -> int:
     # ---- journal (Knowledge Vault)
     j = sub.add_parser("journal", help="error journal / knowledge vault")
     jsub = j.add_subparsers(dest="jcmd", required=True)
-    jcmds = ("add", "load", "compact", "search", "rules", "export", "trainer", "from-git", "from-chat")
+    jcmds = ("add", "load", "compact", "search", "rules", "export", "trainer", "from-git", "from-chat",
+             "confirm", "use", "reject")
     for name in jcmds:
         p = jsub.add_parser(name)
         p.add_argument("--root", default=".")
@@ -48,6 +49,18 @@ def main(argv=None) -> int:
             p.add_argument("--cause", required=True)
             p.add_argument("--rule", required=True)
             p.add_argument("--where", default="")
+            p.add_argument("--quote", default="")
+            p.add_argument("--source", default="")
+            p.add_argument("--status", default="", choices=["", "proposed", "confirmed", "rejected"])
+        elif name == "confirm":
+            p.add_argument("--ids", required=True)
+            p.add_argument("--confirm", action="store_true")
+            p.add_argument("--no-activate", action="store_true")
+        elif name == "use":
+            p.add_argument("--ids", required=True)
+            p.add_argument("--count", type=int, default=1)
+        elif name == "reject":
+            p.add_argument("--ids", required=True)
         elif name == "load":
             p.add_argument("--cat", default="")
             p.add_argument("--all", action="store_true")
@@ -96,6 +109,17 @@ def main(argv=None) -> int:
             p.add_argument("--run", default="")
             p.add_argument("--cwd", default="")
             p.add_argument("--timeout", type=int, default=600)
+        if name == "rollback":
+            p.add_argument("--confirm", action="store_true")
+
+    # ---- audit
+    au = sub.add_parser("audit", help="append-only action audit log")
+    ausub = au.add_subparsers(dest="acmd", required=True)
+    apv = ausub.add_parser("verify")
+    apv.add_argument("--root", default=".")
+    apt = ausub.add_parser("tail")
+    apt.add_argument("--root", default=".")
+    apt.add_argument("--n", type=int, default=20)
 
     # ---- guard
     u = sub.add_parser("guard", help="integrity snapshots + history")
@@ -110,6 +134,7 @@ def main(argv=None) -> int:
         if name == "history-restore":
             p.add_argument("--index", type=int, required=True)
             p.add_argument("--to", required=True)
+            p.add_argument("--confirm", action="store_true")
 
     a = ap.parse_args(argv)
     root = Path(a.root).resolve()
@@ -123,7 +148,18 @@ def main(argv=None) -> int:
     if a.cmd == "journal":
         jr = ErrorJournal(root)
         if a.jcmd == "add":
-            _out(jr.add(a.cat, a.symptom, a.cause, a.rule, a.where))
+            _out(jr.add(a.cat, a.symptom, a.cause, a.rule, a.where,
+                        quote=a.quote, source=a.source, status=a.status or None))
+        elif a.jcmd == "confirm":
+            try:
+                _out({"confirmed": jr.confirm(a.ids, confirm=a.confirm, activate=not a.no_activate)})
+            except PermissionError as e:
+                print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+                return 1
+        elif a.jcmd == "use":
+            _out({"updated": jr.use(a.ids, a.count)})
+        elif a.jcmd == "reject":
+            _out({"rejected": jr.reject(a.ids)})
         elif a.jcmd == "load":
             _out({"stats": jr.stats(), "rules": jr.load(a.cat or None, a.all)})
         elif a.jcmd == "compact":
@@ -171,13 +207,28 @@ def main(argv=None) -> int:
         elif a.gcmd == "verify":
             _out(gate.verify(a.file, run=a.run, cwd=a.cwd or None, timeout=a.timeout))
         elif a.gcmd == "rollback":
-            _out({"restored": str(gate.rollback(a.file))})
+            try:
+                _out({"restored": str(gate.rollback(a.file, confirm=a.confirm))})
+            except PermissionError as e:
+                print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+                return 1
         elif a.gcmd == "status":
             _out(gate.status())
         else:
             probs = gate.audit()
             _out({"ok": not probs, "problems": probs})
             return 0 if not probs else 1
+        return 0
+
+    if a.cmd == "audit":
+        from .audit import AuditLog
+
+        al = AuditLog(root)
+        if a.acmd == "verify":
+            ok, errs, n = al.verify()
+            _out({"ok": ok, "records": n, "errors": errs})
+            return 0 if ok else 1
+        _out({"records": al.tail(a.n)})
         return 0
 
     # guard
@@ -198,7 +249,11 @@ def main(argv=None) -> int:
     elif a.ucmd == "history-list":
         _out(guard.history_list())
     elif a.ucmd == "history-restore":
-        _out({"restored": guard.history_restore(a.index, a.to)})
+        try:
+            _out({"restored": guard.history_restore(a.index, a.to, confirm=a.confirm)})
+        except PermissionError as e:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return 1
     return 0
 
 

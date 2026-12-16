@@ -10,12 +10,15 @@ import datetime as _dt
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
+
+from .audit import AuditLog
 
 
 def _sha(path: Path) -> str:
@@ -31,9 +34,12 @@ class EditGate:
 
     def __init__(self, root: str | Path, meta_dir: str = ".agent_reliability") -> None:
         self.root = Path(root).resolve()
+        self.meta_dir = meta_dir
         self.dir = self.root / meta_dir / "gate"
         self.state_file = self.dir / "state.json"
         self.backups = self.dir / "backups"
+        self.policy_file = self.root / meta_dir / "gate_policy.json"
+        self.audit_log = AuditLog(self.root, meta_dir)
 
     # ------------------------------------------------------------------ state
     def _load(self) -> Dict[str, Any]:
@@ -85,6 +91,7 @@ class EditGate:
         }
         st[key] = rec
         self._save(st)
+        self.audit_log.log("gate_begin", key, {"backup": str(backup), "hash_before": rec["hash_before"]})
         return rec
 
     def verify(
@@ -102,6 +109,11 @@ class EditGate:
             raise RuntimeError(f"gate is not open for {key}; call begin() first")
         if not path.exists():
             raise FileNotFoundError(path)
+        if run:
+            allowed = self._verify_allowed_commands()
+            if allowed and not any(re.search(pat, run) for pat in allowed):
+                self.audit_log.log("gate_verify_blocked", key, {"run": run})
+                raise PermissionError(f"verify command is not allowed by gate_policy.json: {run}")
         checks: List[Dict[str, Any]] = []
         r = subprocess.run(
             [sys.executable, "-m", "py_compile", str(path)],
@@ -139,9 +151,29 @@ class EditGate:
             }
         )
         self._save(st)
+        self.audit_log.log(
+            "gate_verify", key,
+            {"ok": ok, "run": run, "checks": [{"name": c["name"], "rc": c["rc"]} for c in checks]},
+        )
         return {"ok": ok, "key": key, "checks": checks}
 
-    def rollback(self, file: Union[str, Path]) -> Path:
+    def _verify_allowed_commands(self) -> List[str]:
+        if not self.policy_file.exists():
+            return []
+        try:
+            data = json.loads(self.policy_file.read_text(encoding="utf-8"))
+        except Exception as e:
+            raise RuntimeError(f"invalid gate policy file: {e}") from e
+        if not isinstance(data, dict):
+            raise RuntimeError("invalid gate policy file: expected object")
+        allowed = data.get("allowed_verify_commands") or []
+        if not isinstance(allowed, list):
+            raise RuntimeError("gate policy allowed_verify_commands must be a list")
+        return [str(x) for x in allowed if str(x).strip()]
+
+    def rollback(self, file: Union[str, Path], confirm: bool = False) -> Path:
+        if not confirm:
+            raise PermissionError("rollback requires explicit confirmation: pass confirm=True (CLI --confirm)")
         path = self._path(file)
         st = self._load()
         key = self._key(path)
@@ -151,6 +183,7 @@ class EditGate:
         shutil.copy2(rec["backup"], path)
         st.pop(key, None)
         self._save(st)
+        self.audit_log.log("gate_rollback", key, {"backup": rec["backup"]})
         return path
 
     def audit(self) -> List[Dict[str, str]]:

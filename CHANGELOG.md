@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — 2026-12-16
+
+- Tool actions: `journal_confirm`, `journal_use`, `journal_reject`, `audit_verify`, `audit_tail`.
+- `journal_add` accepts `quote`, `source`, `status`; destructive actions accept `confirm`.
+- `gate_rollback` / `guard_history_restore` require `confirm: true` (human approval).
+- Vendored core 0.4.0 (verification, redaction, audit log, policy).
+
 ## 0.3.1 — 2026-12-16
 
 - Fix npm tarball: exclude nested `__pycache__` / `.pyc` from `vendor/`.

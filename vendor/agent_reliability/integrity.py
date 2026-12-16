@@ -13,6 +13,8 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from .audit import AuditLog
+
 _SKIP_DIRS = {"__pycache__", ".git", "node_modules"}
 
 
@@ -40,6 +42,7 @@ class IntegrityGuard:
         self.hist = self.meta / "history"
         self.chain_file = self.hist / "chain.jsonl"
         self.blobs = self.hist / "blobs"
+        self.audit = AuditLog(self.root, meta_dir)
         if watch is None:
             if self.manifest_file.exists():
                 watch = self._load_manifest().get("watch", [])
@@ -114,6 +117,7 @@ class IntegrityGuard:
         with self.manifest_file.open("w", encoding="utf-8") as f:
             json.dump(manifest, f, ensure_ascii=False, indent=1)
         self.watch = w
+        self.audit.log("guard_snapshot", "manifest", {"files": len(files), "watch": w})
         return manifest
 
     def verify(self) -> Dict[str, Any]:
@@ -163,6 +167,7 @@ class IntegrityGuard:
         self.hist.mkdir(parents=True, exist_ok=True)
         with self.chain_file.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+        self.audit.log("guard_history_save", "history", {"index": rec.get("index"), "files": len(files)})
         return rec
 
     def history_verify(self) -> Tuple[bool, List[str], int]:
@@ -201,7 +206,9 @@ class IntegrityGuard:
             for r in self._read_chain()
         ]
 
-    def history_restore(self, index: int, to_dir: Union[str, Path]) -> int:
+    def history_restore(self, index: int, to_dir: Union[str, Path], confirm: bool = False) -> int:
+        if not confirm:
+            raise PermissionError("history restore requires explicit confirmation: pass confirm=True (CLI --confirm)")
         recs = self._read_chain()
         rec = next((r for r in recs if r.get("index") == index), None)
         if rec is None:
@@ -219,4 +226,5 @@ class IntegrityGuard:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(blob, dst)
             count += 1
+        self.audit.log("guard_history_restore", str(out), {"index": index, "files": count})
         return count
