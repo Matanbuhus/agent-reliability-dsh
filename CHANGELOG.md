@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 — 2026-12-16
+
+- Sync core `__version__` fix.
+
 ## 0.2.1 — 2026-12-16
 
 - Vendored core CLI UTF-8 fix for Windows consoles.
