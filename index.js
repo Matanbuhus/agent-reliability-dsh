@@ -173,11 +173,18 @@ function buildCliArgs(args, root) {
       out.push('journal', 'trainer', '--root', root)
       if (args.limit !== undefined) out.push('--limit', String(args.limit))
       if (args.output) out.push('--output', String(args.output))
+      if (args.llm_cmd) out.push('--llm-cmd', String(args.llm_cmd))
+      if (args.timeout !== undefined) out.push('--timeout', String(args.timeout))
       break
     case 'journal_from_git':
       out.push('journal', 'from-git', '--root', root)
       if (args.repo) out.push('--repo', String(args.repo))
       if (args.limit !== undefined) out.push('--limit', String(args.limit))
+      break
+    case 'journal_from_chat':
+      out.push('journal', 'from-chat', '--root', root, '--path', String(args.path || ''))
+      if (args.limit !== undefined) out.push('--limit', String(args.limit))
+      if (args.max_per_chat !== undefined) out.push('--max-per-chat', String(args.max_per_chat))
       break
     case 'gate_begin':
       out.push('gate', 'begin', '--root', root, '--file', String(args.file || ''))
@@ -268,14 +275,15 @@ export function apply(ctx, rawConfig = {}) {
   // -- one tool for all actions ---------------------------------------------
   ctx.tools.register(defineTool({
     name: 'agent_reliability',
-    description: 'Agent reliability layer: error journal / Knowledge Vault (active rules, FTS search, golden rules export, trainer, git import), edit gate (backup/verify/audit/rollback) and hash-chained integrity history. Use action=journal_load before tasks, journal_add after fixing a mistake, journal_search to find past errors, gate_verify + gate_audit after editing .py, guard_* for protected memory files.',
+    description: 'Agent reliability layer: error journal / Knowledge Vault (active rules, FTS search, golden rules export, trainer with optional LLM command, git/chat import), edit gate (backup/verify/audit/rollback) and hash-chained integrity history. Use action=journal_load before tasks, journal_add after fixing a mistake, journal_search to find past errors, gate_verify + gate_audit after editing .py, guard_* for protected memory files.',
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: [
           'journal_load', 'journal_add', 'journal_compact',
-          'journal_search', 'journal_rules', 'journal_export', 'journal_trainer', 'journal_from_git',
+          'journal_search', 'journal_rules', 'journal_export', 'journal_trainer',
+          'journal_from_git', 'journal_from_chat',
           'gate_begin', 'gate_verify', 'gate_rollback', 'gate_status', 'gate_audit',
           'guard_snapshot', 'guard_verify', 'guard_history_save', 'guard_history_verify',
           'guard_history_list', 'guard_history_restore',
@@ -302,7 +310,10 @@ export function apply(ctx, rawConfig = {}) {
       output: { type: 'string', description: 'Optional output file path (relative to workspace) for journal_rules / journal_export / journal_trainer.' },
       active_only: { type: 'boolean', description: 'For journal_search / journal_export: skip archived entries.' },
       repo: { type: 'string', description: 'Git repository path for journal_from_git (default workspace).' },
-      limit: { type: 'integer', description: 'Limit for journal_search / journal_trainer / journal_from_git (default 20/10/50).' },
+      path: { type: 'string', description: 'File or directory path for journal_from_chat (DeepSeek chat JSON exports).' },
+      max_per_chat: { type: 'integer', description: 'Max candidates per chat for journal_from_chat (default 2).' },
+      llm_cmd: { type: 'string', description: 'Optional shell command for LLM-generated trainer exercises (reads prompt from stdin, prints answer).' },
+      limit: { type: 'integer', description: 'Limit for journal_search / journal_trainer / journal_from_git / journal_from_chat.' },
     },
     output: {
       schema: { type: 'string' },

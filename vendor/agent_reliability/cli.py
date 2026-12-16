@@ -38,7 +38,7 @@ def main(argv=None) -> int:
     # ---- journal (Knowledge Vault)
     j = sub.add_parser("journal", help="error journal / knowledge vault")
     jsub = j.add_subparsers(dest="jcmd", required=True)
-    jcmds = ("add", "load", "compact", "search", "rules", "export", "trainer", "from-git")
+    jcmds = ("add", "load", "compact", "search", "rules", "export", "trainer", "from-git", "from-chat")
     for name in jcmds:
         p = jsub.add_parser(name)
         p.add_argument("--root", default=".")
@@ -68,9 +68,21 @@ def main(argv=None) -> int:
         elif name == "trainer":
             p.add_argument("--limit", type=int, default=10)
             p.add_argument("--output", default="")
+            p.add_argument("--llm-cmd", default="")
+            p.add_argument("--timeout", type=int, default=120)
         elif name == "from-git":
             p.add_argument("--repo", default=".")
             p.add_argument("--limit", type=int, default=50)
+        elif name == "from-chat":
+            p.add_argument("--path", required=True)
+            p.add_argument("--limit", type=int, default=200)
+            p.add_argument("--max-per-chat", type=int, default=2)
+
+    # ---- read-only web view
+    w = sub.add_parser("web", help="read-only Knowledge Vault web view")
+    w.add_argument("--root", default=".")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--port", type=int, default=8765)
 
     # ---- gate
     g = sub.add_parser("gate", help="edit verification gate")
@@ -102,6 +114,12 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     root = Path(a.root).resolve()
 
+    if a.cmd == "web":
+        from .web import serve
+
+        serve(root, a.host, a.port)
+        return 0
+
     if a.cmd == "journal":
         jr = ErrorJournal(root)
         if a.jcmd == "add":
@@ -123,13 +141,23 @@ def main(argv=None) -> int:
         elif a.jcmd == "export":
             _emit(jr.export_markdown(include_archived=not a.active_only), a.output)
         elif a.jcmd == "trainer":
-            _emit(jr.trainer_markdown(a.limit), a.output)
+            _emit(jr.trainer_markdown(a.limit, llm_cmd=a.llm_cmd or None, timeout=a.timeout), a.output)
         elif a.jcmd == "from-git":
             repo = Path(a.repo)
             if not repo.is_absolute():
                 repo = (root / repo).resolve()
             try:
                 added = jr.from_git(repo, a.limit)
+            except RuntimeError as e:
+                print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+                return 1
+            _out({"imported": len(added), "entries": added})
+        elif a.jcmd == "from-chat":
+            p = Path(a.path)
+            if not p.is_absolute():
+                p = (root / p).resolve()
+            try:
+                added = jr.from_chat(p, limit=a.limit, max_per_chat=a.max_per_chat)
             except RuntimeError as e:
                 print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
                 return 1

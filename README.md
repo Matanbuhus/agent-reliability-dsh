@@ -17,14 +17,15 @@ DeepSeek Harness bundle wrapping the `agent-reliability` Python core.
 One tool `agent_reliability` with `action`:
 
 `journal_load`, `journal_add`, `journal_compact`,
-`journal_search`, `journal_rules`, `journal_export`, `journal_trainer`, `journal_from_git`,
+`journal_search`, `journal_rules`, `journal_export`, `journal_trainer`,
+`journal_from_git`, `journal_from_chat`,
 `gate_begin`, `gate_verify`, `gate_rollback`, `gate_status`, `gate_audit`,
 `guard_snapshot`, `guard_verify`, `guard_history_save`, `guard_history_verify`,
 `guard_history_list`, `guard_history_restore`.
 
 Common parameters: `file`, `run`, `cwd`, `timeout`, `category`, `symptom`, `cause`,
 `rule`, `where`, `max_active`, `threshold`, `watch`, `note`, `index`, `to`,
-`query`, `output`, `active_only`, `repo`, `limit`.
+`query`, `output`, `active_only`, `repo`, `path`, `max_per_chat`, `llm_cmd`, `limit`.
 
 State lives in `<workspace>/.agent_reliability/`. The Python core is bundled under
 `vendor/agent_reliability`; the plugin calls it with `python -m agent_reliability`.

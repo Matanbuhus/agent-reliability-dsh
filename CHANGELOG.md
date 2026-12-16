@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-16
+
+- New action `journal_from_chat` (DeepSeek chat JSON import).
+- `journal_trainer` accepts optional `llm_cmd` + `timeout`.
+- Vendored core 0.3.0 (from-chat, LLM trainer, read-only web view).
+
 ## 0.2.2 — 2026-12-16
 
 - Sync core `__version__` fix.

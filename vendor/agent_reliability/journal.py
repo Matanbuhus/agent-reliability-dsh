@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -40,6 +41,33 @@ def _similarity(a: Dict[str, Any], b: Dict[str, Any]) -> float:
 def _num(eid: str) -> int:
     digits = re.sub(r"\D", "", str(eid))
     return int(digits) if digits else 0
+
+
+def _llm_command(command: str, prompt: str, timeout: int = 120) -> str:
+    """Run an LLM-agnostic shell command: prompt on stdin, answer on stdout."""
+    env = os.environ.copy()
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    env.setdefault("PYTHONUTF8", "1")
+    try:
+        r = subprocess.run(
+            command,
+            shell=True,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=env,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"LLM command timed out after {timeout}s") from e
+    if r.returncode != 0:
+        raise RuntimeError(f"LLM command failed rc={r.returncode}: {(r.stderr or '')[-400:]}")
+    out = (r.stdout or "").strip()
+    if not out:
+        raise RuntimeError("LLM command returned empty output")
+    return out
 
 
 class ErrorJournal:
@@ -338,25 +366,154 @@ class ErrorJournal:
             lines.append("")
         return "\n".join(lines).rstrip() + "\n"
 
-    def trainer_markdown(self, limit: int = 10) -> str:
+    def trainer_markdown(
+        self,
+        limit: int = 10,
+        llm_cmd: Optional[str] = None,
+        timeout: int = 120,
+    ) -> str:
         items = self.rules(include_archived=False)[: max(0, int(limit))]
         lines = ["# Тренажёр по реальным ошибкам (Knowledge Vault)", ""]
         if not items:
             lines.append("_Активных правил пока нет._")
         for n, e in enumerate(items, 1):
-            lines.append(f"## Упражнение {n} — {e.get('id', '')} ({e.get('cat', '')})")
-            lines.append("")
-            lines.append(f"**Симптом:** {e.get('symptom', '')}")
-            lines.append("")
-            lines.append("**Вопрос:** какое правило предотвращает эту ошибку?")
-            lines.append("")
-            lines.append(f"**Ответ:** {e.get('rule', '')}")
-            cause = self._cause_of(e)
-            if cause:
+            if llm_cmd:
+                prompt = (
+                    "Ты преподаватель для разработчиков. Составь одно короткое практическое упражнение "
+                    "по реальной ошибке из журнала. Не выдумывай фактов вне описания.\n\n"
+                    f"Симптом: {e.get('symptom', '')}\n"
+                    f"Причина: {self._cause_of(e)}\n"
+                    f"Правило: {e.get('rule', '')}\n\n"
+                    "Формат ответа: заголовок `## Упражнение`, затем вопрос/фрагмент с ошибкой, "
+                    "затем блок `**Ответ:**` с правилом."
+                )
+                try:
+                    block = _llm_command(llm_cmd, prompt, timeout=timeout)
+                    lines.append(block.rstrip())
+                except Exception as ex:
+                    lines.append(
+                        f"## Упражнение {n} — {e.get('id', '')} ({e.get('cat', '')})\n\n"
+                        f"_LLM недоступна: {ex}; показан шаблон._\n"
+                    )
+                    lines.extend(self._template_exercise(n, e))
                 lines.append("")
-                lines.append(f"**Почему:** {cause}")
+                continue
+            lines.extend(self._template_exercise(n, e))
             lines.append("")
         return "\n".join(lines).rstrip() + "\n"
+
+    def _template_exercise(self, n: int, e: Dict[str, Any]) -> List[str]:
+        out = [
+            f"## Упражнение {n} — {e.get('id', '')} ({e.get('cat', '')})",
+            "",
+            f"**Симптом:** {e.get('symptom', '')}",
+            "",
+            "**Вопрос:** какое правило предотвращает эту ошибку?",
+            "",
+            f"**Ответ:** {e.get('rule', '')}",
+        ]
+        cause = self._cause_of(e)
+        if cause:
+            out.extend(["", f"**Почему:** {cause}"])
+        return out
+
+    def from_chat(
+        self,
+        path: str | Path,
+        limit: int = 200,
+        keywords: Optional[Iterable[str]] = None,
+        max_per_chat: int = 2,
+    ) -> List[Dict[str, Any]]:
+        """Import fix-like dialogue snippets from DeepSeek chat JSON exports as archived candidates.
+
+        Expected format: {"title": str, "messages": [str, ...], "id": str} (messages alternate
+        user/assistant).  The extraction is heuristic: it finds messages with error/fix keywords
+        and takes the following message as the explanation, then extracts a rule-like sentence.
+        """
+        kws = list(keywords) if keywords else [
+            "ошиб", "баг", "не работает", "исправ", "error", "exception", "traceback",
+            "bug", "fix", "падает", "crash", "полом", "не запускается", "regress", "регресс",
+        ]
+        latin = {"fix", "bug", "error", "exception", "traceback", "crash", "regress"}
+        parts = []
+        for k in kws:
+            esc = re.escape(k)
+            if k in latin:
+                esc = r"(?<![A-Za-z0-9_])" + esc + r"(?:s|es)?(?![A-Za-z0-9_])"
+            else:
+                esc = r"(?<![A-Za-zА-Яа-яЁё])" + esc
+            parts.append(esc)
+        pat = re.compile("|".join(parts), re.I)
+        p = Path(path)
+        files = [p] if p.is_file() else sorted(p.rglob("*.json"))
+        existing = {str(e.get("where", "")) for e in self._read()}
+        added: List[Dict[str, Any]] = []
+        for f in files:
+            if len(added) >= limit:
+                break
+            try:
+                data = json.loads(f.read_text(encoding="utf-8", errors="replace"))
+            except Exception:
+                continue
+            if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
+                continue
+            title = str(data.get("title") or f.stem)
+            chat_id = str(data.get("id") or f.stem)
+            msgs: List[tuple] = []
+            for m in data["messages"]:
+                if isinstance(m, str):
+                    is_user = (len(msgs) % 2 == 0)
+                    msgs.append((m, is_user))
+                elif isinstance(m, dict):
+                    role = str(m.get("role") or "").lower()
+                    is_user = role in ("user", "human") if role else (len(msgs) % 2 == 0)
+                    msgs.append((str(m.get("content") or m.get("text") or ""), is_user))
+            per = 0
+            for i, (m, is_user) in enumerate(msgs):
+                if per >= max_per_chat or len(added) >= limit:
+                    break
+                # only user prompts trigger candidates; assistant replies give the rule
+                if not is_user or not pat.search(m):
+                    continue
+                snip = self._snippet(m, pat)
+                nxt = msgs[i + 1][0] if i + 1 < len(msgs) else ""
+                text_for_answer = nxt or m
+                rule = self._extract_rule(text_for_answer, title)
+                cause = f"Из чата «{title}»: {snip[:500]}"
+                where = f"{chat_id}#msg{i}"
+                if where in existing:
+                    continue
+                rec = self.add("chat", snip[:300], cause[:1000], rule[:500], where=where, active=False)
+                added.append(rec)
+                existing.add(where)
+                per += 1
+        return added
+
+    @staticmethod
+    def _snippet(text: str, pat: re.Pattern) -> str:
+        m = pat.search(text)
+        if not m:
+            return re.sub(r"\s+", " ", text).strip()[:240]
+        before = text[: m.start()]
+        start = max(before.rfind("\n"), before.rfind(". "), before.rfind("! "), before.rfind("? "))
+        tail = text[m.end():]
+        ends = [p for p in (tail.find("\n"), tail.find(". "), tail.find("! "), tail.find("? ")) if p >= 0]
+        end = m.end() + (min(ends) if ends else min(len(tail), 220))
+        seg = re.sub(r"\s+", " ", text[start + 1:end]).strip()
+        return seg[:300] or m.group(0)
+
+    @staticmethod
+    def _extract_rule(text: str, title: str) -> str:
+        parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", text or "") if p.strip()]
+        markers = ("нужно", "надо", "следует", "используй", "добавь", "исправь", "правило", "не ", "чтобы", "провер")
+        for part in parts:
+            low = part.lower()
+            if 15 <= len(part) <= 400 and any(k in low for k in markers):
+                return part
+        for part in parts:
+            if 15 <= len(part) <= 400:
+                return part
+        return f"Проверить чат и сформулировать правило: {title}"
 
     def from_git(
         self,
