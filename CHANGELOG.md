@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 — 2026-12-16
+
+- Knowledge Vault v0.2 actions: `journal_search`, `journal_rules`, `journal_export`,
+  `journal_trainer`, `journal_from_git`.
+- Vendored core updated to 0.2.0.
+
 ## 0.1.0 — 2026-12-16
 
 - Initial DSH Host bundle: tool `agent_reliability`, prompt section + active rules context,

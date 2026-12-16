@@ -1,15 +1,21 @@
-"""Error journal with an active window and an archive.
+"""Error journal with an active window and an archive (Knowledge Vault core).
 
 The journal is the agent's external memory of real mistakes: symptom, cause and
 the rule that should prevent repeating them.  It keeps at most ``max_active``
 rules in the active window (10-20 by default), moves the rest to an archive and
 can collapse near-duplicate rules into one.
+
+Knowledge Vault v0.2 adds SQLite FTS5 search, golden-rule export, markdown
+export, a template trainer and a git-commit importer.
 """
 from __future__ import annotations
 
 import datetime as _dt
 import json
 import re
+import shutil
+import sqlite3
+import subprocess
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -45,6 +51,7 @@ class ErrorJournal:
         self.index_json = self.dir / "index.json"
         self.index_md = self.dir / "INDEX.md"
         self.archive_md = self.dir / "ARCHIVE.md"
+        self.fts_db = self.dir / "fts.sqlite3"
 
     # ------------------------------------------------------------------ storage
     def _read(self) -> List[Dict[str, Any]]:
@@ -60,10 +67,34 @@ class ErrorJournal:
             json.dump(items, f, ensure_ascii=False, indent=1)
         self._render_index(items)
         self._render_archive(items)
+        try:
+            self._reindex(items)
+        except Exception:
+            # FTS is an acceleration layer; manual storage still works without it.
+            pass
 
     @staticmethod
     def _active(e: Dict[str, Any]) -> bool:
         return bool(e.get("active", True))
+
+    def _entry_path(self, e: Dict[str, Any]) -> Path:
+        p = self.dir / f"{e.get('id', '')}.md"
+        if p.exists():
+            return p
+        return Path(str(e.get("file", "")))
+
+    def _cause_of(self, e: Dict[str, Any]) -> str:
+        cause = str(e.get("cause", "") or "")
+        if cause:
+            return cause
+        try:
+            text = self._entry_path(e).read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r"\*\*Cause(?:\*\*:|:\*\*)\s*(.+?)(?=\n\*\*Rule|\n*$)", text, re.S)
+            if m:
+                return m.group(1).strip()
+        except OSError:
+            pass
+        return ""
 
     def _render_index(self, items: List[Dict[str, Any]]) -> None:
         active = [e for e in items if self._active(e)]
@@ -100,6 +131,44 @@ class ErrorJournal:
             )
         self.archive_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    # ------------------------------------------------------------------ FTS index
+    def _reindex(self, items: Optional[List[Dict[str, Any]]] = None) -> None:
+        items = self._read() if items is None else items
+        self.dir.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(self.fts_db))
+        try:
+            con.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS entries USING fts5("
+                "id UNINDEXED, cat, symptom, cause, rule, place, active UNINDEXED, date UNINDEXED)"
+            )
+            con.execute("DELETE FROM entries")
+            for e in items:
+                con.execute(
+                    "INSERT INTO entries (id, cat, symptom, cause, rule, place, active, date) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        e.get("id", ""),
+                        e.get("cat", ""),
+                        e.get("symptom", ""),
+                        self._cause_of(e),
+                        e.get("rule", ""),
+                        e.get("where", ""),
+                        "1" if self._active(e) else "0",
+                        e.get("date", ""),
+                    ),
+                )
+            con.commit()
+        finally:
+            con.close()
+
+    def _ensure_fts(self, items: List[Dict[str, Any]]) -> None:
+        fresh = (
+            self.fts_db.exists()
+            and (not self.index_json.exists() or self.fts_db.stat().st_mtime >= self.index_json.stat().st_mtime)
+        )
+        if not fresh:
+            self._reindex(items)
+
     # ------------------------------------------------------------------ public
     def load(self, category: Optional[str] = None, all: bool = False) -> List[Dict[str, Any]]:
         items = self._read()
@@ -121,6 +190,7 @@ class ErrorJournal:
         cause: str,
         rule: str,
         where: str = "",
+        active: bool = True,
     ) -> Dict[str, Any]:
         if not (category and symptom and cause and rule):
             raise ValueError("category, symptom, cause and rule are required")
@@ -135,11 +205,12 @@ class ErrorJournal:
             "id": eid,
             "cat": category,
             "symptom": symptom,
+            "cause": cause,
             "rule": rule,
             "where": where,
             "date": today,
             "file": str(self.dir / f"{eid}.md"),
-            "active": True,
+            "active": bool(active),
             "merged_from": [],
         }
         body = (
@@ -175,6 +246,175 @@ class ErrorJournal:
             "merged": merged,
             "moved": archived,
         }
+
+    # ------------------------------------------------------------------ Knowledge Vault v0.2
+    def search(
+        self,
+        query: str,
+        limit: int = 20,
+        include_archived: bool = True,
+        category: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Full-text search over symptom / cause / rule / where / category."""
+        words = re.findall(r"[A-Za-zА-Яа-яЁё0-9_]+", query or "")
+        if not words:
+            return []
+        items = self._read()
+        if not items:
+            return []
+        by_id = {e["id"]: e for e in items}
+        ids: List[str] = []
+        try:
+            self._ensure_fts(items)
+            con = sqlite3.connect(str(self.fts_db))
+            try:
+                q = " ".join('"%s"' % w.replace('"', '""') for w in words)
+                rows = con.execute(
+                    "SELECT id FROM entries WHERE entries MATCH ? ORDER BY bm25(entries)", (q,)
+                ).fetchall()
+                ids = [str(r[0]) for r in rows]
+            finally:
+                con.close()
+        except Exception:
+            # Fallback: case-insensitive scan, all words must be present.
+            low = [w.lower() for w in words]
+            scored = []
+            for e in items:
+                text = " ".join(
+                    str(e.get(k, "")) for k in ("id", "cat", "symptom", "cause", "rule", "where")
+                ) + " " + self._cause_of(e)
+                tl = text.lower()
+                if all(w in tl for w in low):
+                    scored.append((sum(tl.count(w) for w in low), e["id"]))
+            scored.sort(key=lambda x: (-x[0], _num(x[1])))
+            ids = [i for _, i in scored]
+        out: List[Dict[str, Any]] = []
+        for i in ids:
+            e = by_id.get(i)
+            if e is None:
+                continue
+            if not include_archived and not self._active(e):
+                continue
+            if category and e.get("cat") != category:
+                continue
+            out.append(e)
+            if len(out) >= limit:
+                break
+        return out
+
+    def rules(self, include_archived: bool = False) -> List[Dict[str, Any]]:
+        items = self._read()
+        if not include_archived:
+            items = [e for e in items if self._active(e)]
+        return sorted(items, key=lambda e: _num(e.get("id", "")))
+
+    def rules_markdown(self, include_archived: bool = False) -> str:
+        lines = ["# Золотые правила (Knowledge Vault)", ""]
+        for e in self.rules(include_archived):
+            mark = "" if self._active(e) else " *(архив)*"
+            lines.append(f"- **{e['id']}** [{e.get('cat', '')}]: {e.get('rule', '')}{mark}")
+        if len(lines) == 2:
+            lines.append("_Правил пока нет._")
+        return "\n".join(lines) + "\n"
+
+    def export_markdown(self, include_archived: bool = True) -> str:
+        items = self._read()
+        if not include_archived:
+            items = [e for e in items if self._active(e)]
+        items = sorted(items, key=lambda e: _num(e.get("id", "")))
+        lines = ["# Knowledge Vault — журнал ошибок и правил", ""]
+        lines.append(f"*Записей: {len(items)}. Активное окно: {ACTIVE_MIN}-{ACTIVE_MAX}.*")
+        lines.append("")
+        for e in items:
+            status = "активное" if self._active(e) else "архив"
+            lines.append(f"## {e.get('id', '')} — {e.get('cat', '')} — {e.get('date', '')}")
+            lines.append("")
+            lines.append(f"- **Симптом:** {e.get('symptom', '')}")
+            lines.append(f"- **Причина:** {self._cause_of(e)}")
+            lines.append(f"- **Правило:** {e.get('rule', '')}")
+            if e.get("where"):
+                lines.append(f"- **Где:** {e.get('where', '')}")
+            lines.append(f"- **Статус:** {status}")
+            lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
+    def trainer_markdown(self, limit: int = 10) -> str:
+        items = self.rules(include_archived=False)[: max(0, int(limit))]
+        lines = ["# Тренажёр по реальным ошибкам (Knowledge Vault)", ""]
+        if not items:
+            lines.append("_Активных правил пока нет._")
+        for n, e in enumerate(items, 1):
+            lines.append(f"## Упражнение {n} — {e.get('id', '')} ({e.get('cat', '')})")
+            lines.append("")
+            lines.append(f"**Симптом:** {e.get('symptom', '')}")
+            lines.append("")
+            lines.append("**Вопрос:** какое правило предотвращает эту ошибку?")
+            lines.append("")
+            lines.append(f"**Ответ:** {e.get('rule', '')}")
+            cause = self._cause_of(e)
+            if cause:
+                lines.append("")
+                lines.append(f"**Почему:** {cause}")
+            lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
+    def from_git(
+        self,
+        repo: str | Path = ".",
+        limit: int = 50,
+        keywords: Optional[Iterable[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Import fix-like commit messages from git history as archived candidates."""
+        kws = list(keywords) if keywords else ["fix", "fixed", "bug", "исправ", "ошиб", "regress", "регресс", "hotfix"]
+        pat = re.compile("|".join(re.escape(k) for k in kws), re.I)
+        repo_path = str(Path(repo).resolve())
+        git = shutil.which("git")
+        if not git:
+            for cand in (
+                r"C:\Program Files\Git\cmd\git.exe",
+                r"C:\Program Files (x86)\Git\cmd\git.exe",
+            ):
+                if Path(cand).exists():
+                    git = cand
+                    break
+        if not git:
+            raise RuntimeError("git executable not found")
+        try:
+            r = subprocess.run(
+                [git, "-C", repo_path, "log", "-n", str(int(limit)), "--pretty=format:%h%x1f%s%x1f%b%x1e"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except FileNotFoundError as e:
+            raise RuntimeError("git executable not found") from e
+        if r.returncode != 0:
+            raise RuntimeError("git log failed: " + (r.stderr or "").strip())
+        existing = {str(e.get("where", "")) for e in self._read()}
+        added: List[Dict[str, Any]] = []
+        for raw in r.stdout.split("\x1e"):
+            raw = raw.strip("\r\n")
+            if not raw:
+                continue
+            parts = raw.split("\x1f")
+            if len(parts) < 2:
+                continue
+            sha, subject = parts[0].strip(), parts[1].strip()
+            body = parts[2].strip() if len(parts) > 2 else ""
+            if sha in existing or not pat.search(subject + "\n" + body):
+                continue
+            rec = self.add(
+                "git",
+                subject[:300],
+                (body or f"commit {sha}")[:1500],
+                f"Проверить и перенести урок из коммита {sha}: {subject[:200]}",
+                where=sha,
+                active=False,
+            )
+            added.append(rec)
+            existing.add(sha)
+        return added
 
     # ------------------------------------------------------------------ helpers
     def _collapse_similar(self, items: List[Dict[str, Any]], threshold: float) -> int:

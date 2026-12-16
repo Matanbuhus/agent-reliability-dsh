@@ -153,6 +153,32 @@ function buildCliArgs(args, root) {
       if (args.max_active !== undefined) out.push('--max-active', String(args.max_active))
       if (args.threshold !== undefined) out.push('--threshold', String(args.threshold))
       break
+    case 'journal_search':
+      out.push('journal', 'search', '--root', root, '--query', String(args.query || ''))
+      if (args.category) out.push('--cat', String(args.category))
+      if (args.limit !== undefined) out.push('--limit', String(args.limit))
+      if (args.active_only) out.push('--active-only')
+      break
+    case 'journal_rules':
+      out.push('journal', 'rules', '--root', root)
+      if (args.all) out.push('--all')
+      if (args.output) out.push('--output', String(args.output))
+      break
+    case 'journal_export':
+      out.push('journal', 'export', '--root', root)
+      if (args.active_only) out.push('--active-only')
+      if (args.output) out.push('--output', String(args.output))
+      break
+    case 'journal_trainer':
+      out.push('journal', 'trainer', '--root', root)
+      if (args.limit !== undefined) out.push('--limit', String(args.limit))
+      if (args.output) out.push('--output', String(args.output))
+      break
+    case 'journal_from_git':
+      out.push('journal', 'from-git', '--root', root)
+      if (args.repo) out.push('--repo', String(args.repo))
+      if (args.limit !== undefined) out.push('--limit', String(args.limit))
+      break
     case 'gate_begin':
       out.push('gate', 'begin', '--root', root, '--file', String(args.file || ''))
       break
@@ -242,13 +268,14 @@ export function apply(ctx, rawConfig = {}) {
   // -- one tool for all actions ---------------------------------------------
   ctx.tools.register(defineTool({
     name: 'agent_reliability',
-    description: 'Agent reliability layer: error journal (active rules), edit gate (backup/verify/audit/rollback) and hash-chained integrity history. Use action=journal_load before tasks, journal_add after fixing a mistake, gate_verify + gate_audit after editing .py, guard_* for protected memory files.',
+    description: 'Agent reliability layer: error journal / Knowledge Vault (active rules, FTS search, golden rules export, trainer, git import), edit gate (backup/verify/audit/rollback) and hash-chained integrity history. Use action=journal_load before tasks, journal_add after fixing a mistake, journal_search to find past errors, gate_verify + gate_audit after editing .py, guard_* for protected memory files.',
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: [
           'journal_load', 'journal_add', 'journal_compact',
+          'journal_search', 'journal_rules', 'journal_export', 'journal_trainer', 'journal_from_git',
           'gate_begin', 'gate_verify', 'gate_rollback', 'gate_status', 'gate_audit',
           'guard_snapshot', 'guard_verify', 'guard_history_save', 'guard_history_verify',
           'guard_history_list', 'guard_history_restore',
@@ -270,7 +297,12 @@ export function apply(ctx, rawConfig = {}) {
       note: { type: 'string', description: 'Note for guard_history_save.' },
       index: { type: 'integer', description: 'History record index for guard_history_restore.' },
       to: { type: 'string', description: 'Target directory for guard_history_restore.' },
-      all: { type: 'boolean', description: 'For journal_load: include archived entries.' },
+      all: { type: 'boolean', description: 'For journal_load / journal_rules: include archived entries.' },
+      query: { type: 'string', description: 'Full-text query for journal_search (symptom, cause, rule, where, category).' },
+      output: { type: 'string', description: 'Optional output file path (relative to workspace) for journal_rules / journal_export / journal_trainer.' },
+      active_only: { type: 'boolean', description: 'For journal_search / journal_export: skip archived entries.' },
+      repo: { type: 'string', description: 'Git repository path for journal_from_git (default workspace).' },
+      limit: { type: 'integer', description: 'Limit for journal_search / journal_trainer / journal_from_git (default 20/10/50).' },
     },
     output: {
       schema: { type: 'string' },

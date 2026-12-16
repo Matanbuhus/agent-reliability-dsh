@@ -15,14 +15,25 @@ def _out(obj) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=2))
 
 
+def _emit(text: str, output: str) -> None:
+    if output:
+        p = Path(output)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        print(str(p))
+    else:
+        print(text, end="" if text.endswith("\n") else "\n")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="agent-reliability")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    # ---- journal
-    j = sub.add_parser("journal", help="error journal")
+    # ---- journal (Knowledge Vault)
+    j = sub.add_parser("journal", help="error journal / knowledge vault")
     jsub = j.add_subparsers(dest="jcmd", required=True)
-    for name in ("add", "load", "compact"):
+    jcmds = ("add", "load", "compact", "search", "rules", "export", "trainer", "from-git")
+    for name in jcmds:
         p = jsub.add_parser(name)
         p.add_argument("--root", default=".")
         if name == "add":
@@ -34,9 +45,26 @@ def main(argv=None) -> int:
         elif name == "load":
             p.add_argument("--cat", default="")
             p.add_argument("--all", action="store_true")
-        else:
+        elif name == "compact":
             p.add_argument("--max-active", type=int, default=20)
             p.add_argument("--threshold", type=float, default=0.5)
+        elif name == "search":
+            p.add_argument("--query", required=True)
+            p.add_argument("--cat", default="")
+            p.add_argument("--limit", type=int, default=20)
+            p.add_argument("--active-only", action="store_true")
+        elif name == "rules":
+            p.add_argument("--all", action="store_true")
+            p.add_argument("--output", default="")
+        elif name == "export":
+            p.add_argument("--active-only", action="store_true")
+            p.add_argument("--output", default="")
+        elif name == "trainer":
+            p.add_argument("--limit", type=int, default=10)
+            p.add_argument("--output", default="")
+        elif name == "from-git":
+            p.add_argument("--repo", default=".")
+            p.add_argument("--limit", type=int, default=50)
 
     # ---- gate
     g = sub.add_parser("gate", help="edit verification gate")
@@ -74,8 +102,32 @@ def main(argv=None) -> int:
             _out(jr.add(a.cat, a.symptom, a.cause, a.rule, a.where))
         elif a.jcmd == "load":
             _out({"stats": jr.stats(), "rules": jr.load(a.cat or None, a.all)})
-        else:
+        elif a.jcmd == "compact":
             _out(jr.compact(a.max_active, a.threshold))
+        elif a.jcmd == "search":
+            results = jr.search(
+                a.query,
+                limit=a.limit,
+                include_archived=not a.active_only,
+                category=a.cat or None,
+            )
+            _out({"query": a.query, "count": len(results), "results": results})
+        elif a.jcmd == "rules":
+            _emit(jr.rules_markdown(a.all), a.output)
+        elif a.jcmd == "export":
+            _emit(jr.export_markdown(include_archived=not a.active_only), a.output)
+        elif a.jcmd == "trainer":
+            _emit(jr.trainer_markdown(a.limit), a.output)
+        elif a.jcmd == "from-git":
+            repo = Path(a.repo)
+            if not repo.is_absolute():
+                repo = (root / repo).resolve()
+            try:
+                added = jr.from_git(repo, a.limit)
+            except RuntimeError as e:
+                print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+                return 1
+            _out({"imported": len(added), "entries": added})
         return 0
 
     if a.cmd == "gate":
