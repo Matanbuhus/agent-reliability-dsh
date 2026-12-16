@@ -1,3 +1,5 @@
 node_modules/
 .agent_reliability/
 *.tgz
+__pycache__/
+*.pyc
