@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent reliability",
+    "description": "Error journal, auto-backup edit gate and tamper-evident history for coding agents. Automatically backs up Python files before edit/write, exposes journal/gate/integrity actions as one tool, and injects active error rules into the prompt."
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "agent-reliability-dsh",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Agent reliability layer for DeepSeek Harness: error journal, edit gate (auto-backup + verify + audit) and hash-chained integrity history.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "vendor",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "node --check index.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+# agent-reliability-dsh
+
+DeepSeek Harness bundle wrapping the `agent-reliability` Python core.
+
+## What it does
+
+- **Error journal** — active rules (10–20) injected into the system prompt as context;
+  add a fixed mistake as symptom/cause/rule; collapse similar rules into one.
+- **Edit gate** — before `edit`/`write` touches an existing `.py` file, the bundle
+  automatically backs it up and opens a gate in `.agent_reliability/gate/`.
+  After editing, verify it (`py_compile` + a real command) and run audit.
+- **Integrity + history** — manifest snapshots and hash-chained history of protected
+  files (`AGENTS.md`, memory, instructions).
+
+## Tool
+
+One tool `agent_reliability` with `action`:
+
+`journal_load`, `journal_add`, `journal_compact`,
+`gate_begin`, `gate_verify`, `gate_rollback`, `gate_status`, `gate_audit`,
+`guard_snapshot`, `guard_verify`, `guard_history_save`, `guard_history_verify`,
+`guard_history_list`, `guard_history_restore`.
+
+Common parameters: `file`, `run`, `cwd`, `timeout`, `category`, `symptom`, `cause`,
+`rule`, `where`, `max_active`, `threshold`, `watch`, `note`, `index`, `to`.
+
+State lives in `<workspace>/.agent_reliability/`. The Python core is bundled under
+`vendor/agent_reliability`; the plugin calls it with `python -m agent_reliability`.
+
+## Install
+
+In DSH Web: **Plugins → Add plugin** → this directory
+(`agent-reliability-dsh`). Or with `plugin_manager` `install_bundle` and this
+absolute directory as target.
+
+## Limits
+
+- Auto hook covers only existing `.py` files touched by the built-in `edit`/`write` tools.
+- Other file types need an explicit `gate_begin` + `gate_verify --run`.
+- Publishing to registries is out of scope.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
