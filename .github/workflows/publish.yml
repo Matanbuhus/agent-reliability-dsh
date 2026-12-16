@@ -38,7 +38,7 @@ jobs:
         with:
           subject-path: "*.tgz"
       - name: Attest SBOM
-        uses: actions/attest-sbom@v2
+        uses: actions/attest-sbom@v4
         with:
           subject-path: "*.tgz"
           sbom-path: "sbom.cyclonedx.json"
