@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0 — 2026-12-17
+
+- Signed commits/tags + CI signature verification; SBOM release asset; CodeQL/Dependabot.
+- Vendored core 0.6.0.
+
 ## 0.5.0 — 2026-12-17
 
 - Real DSH approval gate (`tools/pre-execute` → `ask`) for `journal_confirm`,
