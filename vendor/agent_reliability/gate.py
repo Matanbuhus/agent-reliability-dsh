@@ -58,7 +58,8 @@ class EditGate:
         try:
             return p.relative_to(self.root).as_posix()
         except ValueError:
-            return str(p)
+            # match the DSH hook key for files outside the workspace root
+            return p.as_posix()
 
     # ------------------------------------------------------------------ commands
     def begin(self, file: Union[str, Path]) -> Dict[str, Any]:
