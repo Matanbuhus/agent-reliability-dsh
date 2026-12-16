@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-16
+
+- Fix npm tarball: exclude nested `__pycache__` / `.pyc` from `vendor/`.
+
 ## 0.3.0 — 2026-12-16
 
 - New action `journal_from_chat` (DeepSeek chat JSON import).
