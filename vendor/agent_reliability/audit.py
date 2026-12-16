@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import signing
 from .redaction import redact_secrets
 
 GENESIS = "0" * 64
@@ -27,11 +28,14 @@ def _redact_obj(value: Any) -> Any:
 class AuditLog:
     """Append-only JSONL action log with prev-hash chain and a head anchor."""
 
-    def __init__(self, root: str | Path, meta_dir: str = ".agent_reliability") -> None:
+    def __init__(self, root: str | Path, meta_dir: str = ".agent_reliability", private_key_path: Optional[str | Path] = None) -> None:
         self.root = Path(root).resolve()
         self.dir = self.root / meta_dir / "audit"
         self.file = self.dir / "actions.jsonl"
         self.head_file = self.dir / "head.json"
+        self.public_key_file = self.dir / "public_key.pem"
+        kp = private_key_path or signing.default_key_path()
+        self.private_key_path = Path(kp) if kp else None
 
     @staticmethod
     def _canon(obj: Any) -> str:
@@ -93,6 +97,13 @@ class AuditLog:
         rec = dict(body)
         rec["prev"] = prev
         rec["hash"] = self._chain_hash(prev, body)
+        if self.private_key_path and self.private_key_path.exists():
+            if not signing.AVAILABLE:
+                raise RuntimeError("signing key configured but cryptography is not installed")
+            rec["sig"] = signing.sign_bytes(rec["hash"].encode("utf-8"), self.private_key_path)
+            pub_pem = signing.public_key_pem(self.private_key_path)
+            self.public_key_file.write_bytes(pub_pem)
+            rec["key_id"] = signing.key_id(pub_pem)
         with self.file.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
         self.head_file.write_text(
@@ -114,7 +125,7 @@ class AuditLog:
             return False, [f"not JSON: {e}"], 0
         prev = GENESIS
         for i, rec in enumerate(recs):
-            body = {k: v for k, v in rec.items() if k not in ("prev", "hash")}
+            body = {k: v for k, v in rec.items() if k not in ("prev", "hash", "sig", "key_id")}
             if rec.get("seq") != i:
                 errors.append(f"record {i}: seq mismatch")
             if rec.get("prev") != prev:
@@ -132,6 +143,19 @@ class AuditLog:
                     errors.append("head anchor mismatch")
             elif h.get("seq") != -1 and h.get("hash") != GENESIS:
                 errors.append("head anchor mismatch")
+        signed_recs = [r for r in recs if r.get("sig")]
+        if signed_recs:
+            if not signing.AVAILABLE:
+                errors.append("signed audit records present but cryptography is not installed")
+            elif not self.public_key_file.exists():
+                errors.append("signed audit records present but public_key.pem is missing")
+            else:
+                for i, r in enumerate(recs):
+                    if not r.get("sig"):
+                        errors.append(f"record {i}: missing signature")
+                        continue
+                    if not signing.verify_signature(str(r.get("hash", "")).encode("utf-8"), str(r["sig"]), self.public_key_file):
+                        errors.append(f"record {i}: signature mismatch")
         return not errors, errors, len(recs)
 
     def tail(self, n: int = 20) -> List[Dict[str, Any]]:

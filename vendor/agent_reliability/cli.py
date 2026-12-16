@@ -51,7 +51,8 @@ def main(argv=None) -> int:
             p.add_argument("--where", default="")
             p.add_argument("--quote", default="")
             p.add_argument("--source", default="")
-            p.add_argument("--status", default="", choices=["", "proposed", "confirmed", "rejected"])
+            p.add_argument("--status", default="proposed", choices=["proposed", "confirmed", "rejected"])
+            p.add_argument("--confirm", action="store_true")
         elif name == "confirm":
             p.add_argument("--ids", required=True)
             p.add_argument("--confirm", action="store_true")
@@ -136,7 +137,55 @@ def main(argv=None) -> int:
             p.add_argument("--to", required=True)
             p.add_argument("--confirm", action="store_true")
 
+    # ---- keys / seal / security profile
+    kp = sub.add_parser("keys", help="Ed25519 signing keys")
+    ksub = kp.add_subparsers(dest="kcmd", required=True)
+    kg = ksub.add_parser("generate")
+    kg.add_argument("--out", required=True)
+    kg.add_argument("--public", default="")
+
+    sp = sub.add_parser("seal", help="AES-256-GCM seal a file/directory")
+    sp.add_argument("--source", required=True)
+    sp.add_argument("--out", required=True)
+    sp.add_argument("--password-file", required=True)
+    up = sub.add_parser("unseal", help="unseal a file/directory")
+    up.add_argument("--source", required=True)
+    up.add_argument("--out", required=True)
+    up.add_argument("--password-file", required=True)
+    sc = sub.add_parser("security", help="security profile")
+    scsub = sc.add_subparsers(dest="scmd", required=True)
+    scs = scsub.add_parser("show")
+    scs.add_argument("--root", default=".")
+    sci = scsub.add_parser("init")
+    sci.add_argument("--root", default=".")
+    sci.add_argument("--profile", default="standard", choices=["explore", "standard", "strict"])
+
     a = ap.parse_args(argv)
+
+    if a.cmd in ("keys", "seal", "unseal", "security"):
+        try:
+            if a.cmd == "keys":
+                from .signing import generate_keypair
+                pp, pub = generate_keypair(a.out, a.public or None)
+                _out({"private": str(pp), "public": str(pub)})
+            elif a.cmd == "seal":
+                from .sealing import seal_path
+                _out({"sealed": str(seal_path(a.source, a.out, a.password_file))})
+            elif a.cmd == "unseal":
+                from .sealing import unseal_path
+                _out({"restored": str(unseal_path(a.source, a.out, a.password_file))})
+            else:
+                from .security import init_profile, load_security
+                if a.scmd == "init":
+                    path = init_profile(a.root, a.profile)
+                    _out({"written": str(path), "config": load_security(a.root)})
+                else:
+                    _out(load_security(a.root))
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return 1
+        return 0
+
     root = Path(a.root).resolve()
 
     if a.cmd == "web":
@@ -148,8 +197,11 @@ def main(argv=None) -> int:
     if a.cmd == "journal":
         jr = ErrorJournal(root)
         if a.jcmd == "add":
+            if a.status == "confirmed" and not a.confirm:
+                print(json.dumps({"ok": False, "error": "confirmed journal_add requires --confirm (human approval)"}, ensure_ascii=False))
+                return 1
             _out(jr.add(a.cat, a.symptom, a.cause, a.rule, a.where,
-                        quote=a.quote, source=a.source, status=a.status or None))
+                        quote=a.quote, source=a.source, status=a.status))
         elif a.jcmd == "confirm":
             try:
                 _out({"confirmed": jr.confirm(a.ids, confirm=a.confirm, activate=not a.no_activate)})

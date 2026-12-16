@@ -30,8 +30,13 @@ Common parameters: `file`, `run`, `cwd`, `timeout`, `category`, `symptom`, `caus
 `query`, `output`, `active_only`, `repo`, `path`, `max_per_chat`, `llm_cmd`, `limit`,
 `quote`, `source`, `status`, `ids`, `confirm`, `count`, `no_activate`.
 
-Destructive actions (`gate_rollback`, `guard_history_restore`) and `journal_confirm`
-require `confirm: true`; without it the CLI rejects the action.
+Destructive actions (`gate_rollback`, `guard_history_restore`), confirmed
+`journal_add`, and `journal_confirm` are gated by DSH human approval in
+`tools/pre-execute` (the host prompts the user; approval is fail-closed when no
+answerer exists). Edits under `.agent_reliability/` are also protected. MCP
+server access can be restricted with `.agent_reliability/security.json`
+`{"mcp":{"allowlist":["tentek"]}}`. The model's `confirm` flag is not an approval
+channel.
 
 State lives in `<workspace>/.agent_reliability/`. The Python core is bundled under
 `vendor/agent_reliability`; the plugin calls it with `python -m agent_reliability`.

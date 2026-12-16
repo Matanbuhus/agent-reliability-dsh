@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 — 2026-12-17
+
+- Real DSH approval gate (`tools/pre-execute` → `ask`) for `journal_confirm`,
+  `gate_rollback`, `guard_history_restore`, confirmed `journal_add`, and protected paths.
+- MCP server allowlist via `.agent_reliability/security.json`.
+- Untrusted-content and learning-loop prompt rules.
+- Vendored core 0.5.0.
+
 ## 0.4.0 — 2026-12-16
 
 - Tool actions: `journal_confirm`, `journal_use`, `journal_reject`, `audit_verify`, `audit_tail`.
