@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 — 2026-12-17
+
+- Vendored core 0.8.1 (mandatory finance/trading/economy disclaimer policy).
+
 ## 0.8.0 — 2026-12-17
 
 - Vendored core 0.8.0 (portable Agent Skill in the core repo).
