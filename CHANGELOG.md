@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0 — 2026-12-17
+
+- Vendored core 0.8.0 (portable Agent Skill in the core repo).
+- Finance-content claims/disclosure checks live in `prompt-pipeline 0.4.0`.
+
 ## 0.7.0 — 2026-12-17
 
 - Vendored core 0.7.0 (bulk journal import, atomic index writes).
