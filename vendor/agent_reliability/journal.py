@@ -808,6 +808,11 @@ class ErrorJournal:
             members.sort(key=lambda e: _num(e["id"]))
             primary = members[0]
             src: List[str] = []
+            total_uses = 0
+            last_used = ""
+            for m in members:
+                total_uses += int(m.get("uses", 0) or 0)
+                last_used = max(last_used, str(m.get("last_used") or ""))
             for other in members[1:]:
                 src.extend(other.get("merged_from", []))
                 src.append(other["id"])
@@ -816,6 +821,9 @@ class ErrorJournal:
                 other["active"] = False
                 other["merged_into"] = primary["id"]
                 merged += 1
+            primary["uses"] = total_uses
+            if last_used:
+                primary["last_used"] = last_used
             primary["merged_from"] = sorted(set(primary.get("merged_from", [])) | set(src), key=_num)
         return merged
 
@@ -823,7 +831,12 @@ class ErrorJournal:
         active = [e for e in items if self._active(e)]
         if len(active) <= max_active:
             return 0
-        active.sort(key=lambda e: (str(e.get("date", "")), _num(e["id"])))
+        # keep most-used / most-recently-used rules; archive low-value/oldest first
+        active.sort(key=lambda e: (
+            int(e.get("uses", 0) or 0),
+            str(e.get("last_used") or e.get("date", "")),
+            _num(e["id"]),
+        ))
         overflow = active[: len(active) - max_active]
         for e in overflow:
             e["active"] = False

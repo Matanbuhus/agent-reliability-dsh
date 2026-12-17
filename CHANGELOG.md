@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 — 2026-12-17
+
+- Vendored core 0.8.2: usage-aware active window and merge counts.
+- Credit: PIXART Studio comment suggestion about counting rule uses.
+
 ## 0.8.1 — 2026-12-17
 
 - Vendored core 0.8.1 (mandatory finance/trading/economy disclaimer policy).
