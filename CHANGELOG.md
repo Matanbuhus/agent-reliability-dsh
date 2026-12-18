@@ -1,4 +1,8 @@
-# Changelog
+﻿# Changelog
+
+## 0.8.4 — 2026-12-18
+
+- Vendored core 0.8.4: journal ready --min-uses.
 
 ## 0.8.3 — 2026-12-18
 
@@ -71,4 +75,5 @@
 
 - Initial DSH Host bundle: tool `agent_reliability`, prompt section + active rules context,
   `tools/pre-execute` auto-backup/gate hook for existing `.py` files, MIT license.
+
 

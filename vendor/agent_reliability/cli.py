@@ -39,7 +39,7 @@ def main(argv=None) -> int:
     j = sub.add_parser("journal", help="error journal / knowledge vault")
     jsub = j.add_subparsers(dest="jcmd", required=True)
     jcmds = ("add", "load", "compact", "search", "rules", "export", "trainer", "from-git", "from-chat",
-             "confirm", "use", "reject")
+             "confirm", "use", "reject", "ready")
     for name in jcmds:
         p = jsub.add_parser(name)
         p.add_argument("--root", default=".")
@@ -62,6 +62,9 @@ def main(argv=None) -> int:
             p.add_argument("--count", type=int, default=1)
         elif name == "reject":
             p.add_argument("--ids", required=True)
+        elif name == "ready":
+            p.add_argument("--min-uses", type=int, default=2)
+            p.add_argument("--cat", default="")
         elif name == "load":
             p.add_argument("--cat", default="")
             p.add_argument("--all", action="store_true")
@@ -236,6 +239,9 @@ def main(argv=None) -> int:
             _out({"updated": jr.use(a.ids, a.count)})
         elif a.jcmd == "reject":
             _out({"rejected": jr.reject(a.ids)})
+        elif a.jcmd == "ready":
+            rows = jr.ready(a.min_uses, a.cat or None)
+            _out({"min_uses": a.min_uses, "count": len(rows), "ready": rows})
         elif a.jcmd == "load":
             _out({"stats": jr.stats(), "rules": jr.load(a.cat or None, a.all)})
         elif a.jcmd == "compact":

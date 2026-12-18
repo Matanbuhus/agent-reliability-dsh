@@ -412,6 +412,40 @@ class ErrorJournal:
             self.audit.log("journal_confirm", ",".join(sorted(wanted)), {"count": len(changed), "activate": activate})
         return changed
 
+    def ready(self, min_uses: int = 2, category: Optional[str] = None) -> List[Dict[str, Any]]:
+        """List proposed rules that have enough usage evidence for review.
+
+        This never confirms or activates anything: it only returns candidates
+        (``uses >= min_uses`` or an explicit ``verified_on_new_task`` flag) for
+        the human confirmation step.
+        """
+        min_uses = max(0, int(min_uses))
+        items = self._read()
+        out: List[Dict[str, Any]] = []
+        for e in items:
+            if self._status(e) != "proposed":
+                continue
+            if category and e.get("cat") != category:
+                continue
+            uses = int(e.get("uses", 0) or 0)
+            verified = bool(e.get("verified_on_new_task"))
+            if uses < min_uses and not verified:
+                continue
+            row = dict(e)
+            reasons = []
+            if uses >= min_uses:
+                reasons.append(f"uses>={min_uses}")
+            if verified:
+                reasons.append("verified_on_new_task")
+            row["ready_reasons"] = reasons
+            out.append(row)
+        out.sort(key=lambda e: (
+            -int(e.get("uses", 0) or 0),
+            str(e.get("last_used") or ""),
+            _num(e["id"]),
+        ))
+        return out
+
     def use(self, ids, count: int = 1) -> List[Dict[str, Any]]:
         """Increment usage counters for rules (proof they are applied)."""
         wanted = set(_parse_ids(ids))
