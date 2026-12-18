@@ -8,7 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .finance_policy import validate_policy
 
-EVENT_TYPES = ("deposit", "trade", "expense")
+EVENT_TYPES = ("deposit", "trade", "expense", "funding")
 
 
 def _r(value: float) -> float:
@@ -43,6 +43,8 @@ def validate_event(event: Any) -> Dict[str, Any]:
         out["amount"] = _num(event.get("amount"), "expense.amount", nonnegative=True)
         if not isinstance(event.get("category"), str) or not event.get("category"):
             raise ValueError("expense.category is required")
+    elif etype == "funding":
+        out["amount"] = _num(event.get("amount"), "funding.amount")
     return out
 
 
@@ -94,6 +96,7 @@ def simulate(policy: Dict[str, Any], events: Iterable[Dict[str, Any]]) -> Dict[s
     deposits = 0.0
     trade_pnl = 0.0
     trade_fees = 0.0
+    funding_net = 0.0
     expenses = 0.0
     by_category: Dict[str, float] = {}
     for e in evs:
@@ -102,6 +105,8 @@ def simulate(policy: Dict[str, Any], events: Iterable[Dict[str, Any]]) -> Dict[s
         elif e["type"] == "trade":
             trade_pnl += float(e["pnl"])
             trade_fees += float(e["fee"])
+        elif e["type"] == "funding":
+            funding_net += float(e["amount"])
         elif e["type"] == "expense":
             expenses += float(e["amount"])
             cat = str(e["category"])
@@ -109,7 +114,7 @@ def simulate(policy: Dict[str, Any], events: Iterable[Dict[str, Any]]) -> Dict[s
 
     initial = float((policy.get("capital") or {}).get("initial_capital") or 0.0)
     principal = deposits if deposits > 0 else initial
-    trading_net = trade_pnl - trade_fees
+    trading_net = trade_pnl - trade_fees + funding_net
     expenses_paid_from_profit = min(expenses, max(0.0, trading_net))
     expense_payable = expenses - expenses_paid_from_profit
     net_profit = trading_net - expenses
@@ -148,6 +153,7 @@ def simulate(policy: Dict[str, Any], events: Iterable[Dict[str, Any]]) -> Dict[s
         "principal": _r(principal),
         "trading_net": _r(trading_net),
         "trade_fees": _r(trade_fees),
+        "funding_net": _r(funding_net),
         "agent_expenses_total": _r(expenses),
         "agent_expenses_paid_from_profit": _r(expenses_paid_from_profit),
         "expense_payable": _r(expense_payable),

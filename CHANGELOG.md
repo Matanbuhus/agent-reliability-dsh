@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 0.8.8 — 2026-12-18
+
+- Vendored core 0.8.8: read-only Hyperliquid import into ledger.
+
 ## 0.8.7 — 2026-12-18
 
 - Vendored core 0.8.7: financial ledger dry-run.
@@ -87,6 +91,7 @@
 
 - Initial DSH Host bundle: tool `agent_reliability`, prompt section + active rules context,
   `tools/pre-execute` auto-backup/gate hook for existing `.py` files, MIT license.
+
 
 
 

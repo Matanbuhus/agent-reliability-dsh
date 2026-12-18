@@ -195,6 +195,11 @@ def main(argv=None) -> int:
     fls.add_argument("--policy", required=True)
     fls.add_argument("--ledger", required=True)
     fls.add_argument("--out", default="")
+    flh = flsub.add_parser("import-hyperliquid")
+    flh.add_argument("--address", required=True)
+    flh.add_argument("--out", required=True)
+    flh.add_argument("--policy", required=True)
+    flh.add_argument("--url", default="")
 
     a = ap.parse_args(argv)
 
@@ -243,9 +248,14 @@ def main(argv=None) -> int:
             return 1
 
     if a.cmd == "finance-ledger":
-        from .financial_ledger import load_events, simulate
         try:
             policy = json.loads(Path(a.policy).read_text(encoding="utf-8"))
+            if a.flcmd == "import-hyperliquid":
+                from .hyperliquid_import import import_hyperliquid
+                summary = import_hyperliquid(a.address, a.out, policy, url=a.url or "https://api.hyperliquid.xyz/info")
+                _out(summary)
+                return 0 if (summary.get("reconciliation") or {}).get("ok") else 2
+            from .financial_ledger import load_events, simulate
             source = a.events if a.flcmd == "dry-run" else a.ledger
             events = load_events(source)
             summary = simulate(policy, events)
