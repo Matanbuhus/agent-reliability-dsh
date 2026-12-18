@@ -184,6 +184,18 @@ def main(argv=None) -> int:
     pri.add_argument("--out", required=True)
     pri.add_argument("--force", action="store_true")
 
+    # ---- financial ledger (dry-run accounting; no wallet integration)
+    fl = sub.add_parser("finance-ledger", help="financial ledger dry-run / waterfall summary")
+    flsub = fl.add_subparsers(dest="flcmd", required=True)
+    fld = flsub.add_parser("dry-run")
+    fld.add_argument("--policy", required=True)
+    fld.add_argument("--events", required=True)
+    fld.add_argument("--out", default="")
+    fls = flsub.add_parser("summary")
+    fls.add_argument("--policy", required=True)
+    fls.add_argument("--ledger", required=True)
+    fls.add_argument("--out", default="")
+
     a = ap.parse_args(argv)
 
     if a.cmd in ("keys", "seal", "unseal", "security"):
@@ -225,6 +237,23 @@ def main(argv=None) -> int:
         from .project import init_project
         try:
             _out(init_project(a.out, force=a.force))
+            return 0
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return 1
+
+    if a.cmd == "finance-ledger":
+        from .financial_ledger import load_events, simulate
+        try:
+            policy = json.loads(Path(a.policy).read_text(encoding="utf-8"))
+            source = a.events if a.flcmd == "dry-run" else a.ledger
+            events = load_events(source)
+            summary = simulate(policy, events)
+            if a.out:
+                out = Path(a.out)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+            _out(summary)
             return 0
         except Exception as e:
             print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
