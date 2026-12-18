@@ -177,6 +177,13 @@ def main(argv=None) -> int:
     fpc.add_argument("--file", required=True)
     fpc.add_argument("--strict", action="store_true", help="exit 1 on warnings too")
 
+    # ---- project start templates
+    pr = sub.add_parser("project", help="project start templates (brief, rules, acceptance)")
+    prsub = pr.add_subparsers(dest="pcmd", required=True)
+    pri = prsub.add_parser("init")
+    pri.add_argument("--out", required=True)
+    pri.add_argument("--force", action="store_true")
+
     a = ap.parse_args(argv)
 
     if a.cmd in ("keys", "seal", "unseal", "security"):
@@ -213,6 +220,15 @@ def main(argv=None) -> int:
             return 1
         _out(res)
         return 0 if res["ok"] and (not a.strict or not res["warnings"]) else 1
+
+    if a.cmd == "project":
+        from .project import init_project
+        try:
+            _out(init_project(a.out, force=a.force))
+            return 0
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return 1
 
     root = Path(a.root).resolve()
 
