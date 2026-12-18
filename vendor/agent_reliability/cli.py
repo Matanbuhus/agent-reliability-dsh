@@ -170,6 +170,13 @@ def main(argv=None) -> int:
     ev.add_argument("--no-git", action="store_true", help="do not query git provenance")
     ev.add_argument("--max-files", type=int, default=5000)
 
+    # ---- agent financial policy (spec validation only; no wallet integration)
+    fp = sub.add_parser("finance-policy", help="validate an agent financial-action policy")
+    fpsub = fp.add_subparsers(dest="fcmd", required=True)
+    fpc = fpsub.add_parser("check")
+    fpc.add_argument("--file", required=True)
+    fpc.add_argument("--strict", action="store_true", help="exit 1 on warnings too")
+
     a = ap.parse_args(argv)
 
     if a.cmd in ("keys", "seal", "unseal", "security"):
@@ -195,6 +202,17 @@ def main(argv=None) -> int:
             print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return 1
         return 0
+
+    if a.cmd == "finance-policy":
+        from .finance_policy import validate_policy
+        try:
+            data = json.loads(Path(a.file).read_text(encoding="utf-8"))
+            res = validate_policy(data)
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return 1
+        _out(res)
+        return 0 if res["ok"] and (not a.strict or not res["warnings"]) else 1
 
     root = Path(a.root).resolve()
 
