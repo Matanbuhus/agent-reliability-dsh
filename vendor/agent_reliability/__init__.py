@@ -4,7 +4,7 @@ The package is intentionally dependency-free (stdlib only) so it can be dropped
 into any Python project or wrapped by a CLI, CI job or agent plugin.
 """
 
-__version__ = "0.8.8"
+__version__ = "0.8.9"
 
 from .gate import EditGate
 from .integrity import IntegrityGuard

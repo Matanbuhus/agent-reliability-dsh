@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 0.8.9 — 2026-12-18
+
+- Vendored core 0.8.9: policy calibration (builder fee treatment, distribution, Hyperliquid allowlist).
+
 ## 0.8.8 — 2026-12-18
 
 - Vendored core 0.8.8: read-only Hyperliquid import into ledger.
@@ -91,6 +95,7 @@
 
 - Initial DSH Host bundle: tool `agent_reliability`, prompt section + active rules context,
   `tools/pre-execute` auto-backup/gate hook for existing `.py` files, MIT license.
+
 
 
 

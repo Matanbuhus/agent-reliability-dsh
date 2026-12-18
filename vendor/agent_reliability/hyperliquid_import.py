@@ -143,7 +143,8 @@ def import_hyperliquid(
         summary["warnings"].append(
             f"reconciliation difference {difference:.8f} USDC exceeds tolerance {tolerance}"
         )
-    if builder_fee_total > 0:
+    fee_treatment = ((policy.get("fees") or {}).get("builder_fee_treatment") or "unknown")
+    if builder_fee_total > 0 and fee_treatment != "not_deducted_from_spot_usdc":
         summary["warnings"].append(
             "builderFee is present in fills but not deducted by the imported ledger; verify treatment"
         )

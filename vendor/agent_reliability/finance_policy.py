@@ -86,12 +86,18 @@ def validate_policy(policy: Any) -> Dict[str, Any]:
     if w is not None and w > 0:
         err("limits.max_withdrawal_without_approval_usd must be 0 (human approval required)")
 
+    venues = _lookup(policy, "allowlist.venues")
+    venue_names = [str(v).lower() for v in venues] if isinstance(venues, list) else []
     for key in ("venues", "tokens", "destination_addresses", "contract_addresses"):
         val = _lookup(policy, "allowlist." + key)
         if not isinstance(val, list):
             err(f"allowlist.{key} must be a list")
         elif not val:
-            warn(f"allowlist.{key} is empty; must be configured before trading")
+            if key == "contract_addresses" and "hyperliquid" in venue_names:
+                # Hyperliquid is a native L1; EVM contract allowlist is N/A.
+                pass
+            else:
+                warn(f"allowlist.{key} is empty; must be configured before trading")
     for key in ("withdrawals", "large_trades", "new_strategy", "policy_change", "emergency_stop"):
         if _lookup(policy, "approvals." + key) != "human":
             err(f"approvals.{key} must be 'human'")
@@ -117,6 +123,24 @@ def validate_policy(policy: Any) -> Dict[str, Any]:
     for flag in ("ai_participation", "no_guaranteed_returns", "human_legal_entity"):
         if _lookup(policy, "disclosures." + flag) is not True:
             err(f"disclosures.{flag} must be true")
+
+    treatment = _lookup(policy, "fees.builder_fee_treatment")
+    if treatment is None:
+        warn("fees.builder_fee_treatment is not set; builder fee handling is ambiguous")
+    elif treatment not in (
+        "not_deducted_from_spot_usdc", "deducted_from_profit", "unknown"
+    ):
+        err("fees.builder_fee_treatment must be not_deducted_from_spot_usdc, deducted_from_profit or unknown")
+    dist = _lookup(policy, "distribution")
+    if dist is None:
+        warn("distribution cadence is not set")
+    elif not isinstance(dist, dict):
+        err("distribution must be an object")
+    else:
+        if dist.get("cadence") not in ("daily", "weekly", "monthly", "quarterly", "manual"):
+            err("distribution.cadence must be daily/weekly/monthly/quarterly/manual")
+        if dist.get("approval_required") is not True:
+            err("distribution.approval_required must be true")
 
     def scan_secrets(value: Any, path: str = "") -> None:
         if isinstance(value, dict):

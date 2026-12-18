@@ -97,6 +97,7 @@ def simulate(policy: Dict[str, Any], events: Iterable[Dict[str, Any]]) -> Dict[s
     trade_pnl = 0.0
     trade_fees = 0.0
     funding_net = 0.0
+    builder_fee_total = 0.0
     expenses = 0.0
     by_category: Dict[str, float] = {}
     for e in evs:
@@ -105,6 +106,7 @@ def simulate(policy: Dict[str, Any], events: Iterable[Dict[str, Any]]) -> Dict[s
         elif e["type"] == "trade":
             trade_pnl += float(e["pnl"])
             trade_fees += float(e["fee"])
+            builder_fee_total += float(e.get("builder_fee") or 0.0)
         elif e["type"] == "funding":
             funding_net += float(e["amount"])
         elif e["type"] == "expense":
@@ -114,7 +116,9 @@ def simulate(policy: Dict[str, Any], events: Iterable[Dict[str, Any]]) -> Dict[s
 
     initial = float((policy.get("capital") or {}).get("initial_capital") or 0.0)
     principal = deposits if deposits > 0 else initial
-    trading_net = trade_pnl - trade_fees + funding_net
+    fee_treatment = ((policy.get("fees") or {}).get("builder_fee_treatment") or "unknown")
+    builder_fee_deducted = fee_treatment == "deducted_from_profit"
+    trading_net = trade_pnl - trade_fees + funding_net - (builder_fee_total if builder_fee_deducted else 0.0)
     expenses_paid_from_profit = min(expenses, max(0.0, trading_net))
     expense_payable = expenses - expenses_paid_from_profit
     net_profit = trading_net - expenses
@@ -154,6 +158,9 @@ def simulate(policy: Dict[str, Any], events: Iterable[Dict[str, Any]]) -> Dict[s
         "trading_net": _r(trading_net),
         "trade_fees": _r(trade_fees),
         "funding_net": _r(funding_net),
+        "builder_fee_total": _r(builder_fee_total),
+        "builder_fee_treatment": fee_treatment,
+        "builder_fee_deducted": builder_fee_deducted,
         "agent_expenses_total": _r(expenses),
         "agent_expenses_paid_from_profit": _r(expenses_paid_from_profit),
         "expense_payable": _r(expense_payable),
