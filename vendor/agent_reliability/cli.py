@@ -160,6 +160,13 @@ def main(argv=None) -> int:
     sci.add_argument("--root", default=".")
     sci.add_argument("--profile", default="standard", choices=["explore", "standard", "strict"])
 
+    # ---- evidence pack (hashes, git provenance, audit/guard status)
+    ev = sub.add_parser("evidence", help="build a local evidence pack (manifest + hashes + README)")
+    ev.add_argument("--root", default=".")
+    ev.add_argument("--out", required=True)
+    ev.add_argument("--no-git", action="store_true", help="do not query git provenance")
+    ev.add_argument("--max-files", type=int, default=5000)
+
     a = ap.parse_args(argv)
 
     if a.cmd in ("keys", "seal", "unseal", "security"):
@@ -187,6 +194,23 @@ def main(argv=None) -> int:
         return 0
 
     root = Path(a.root).resolve()
+
+    if a.cmd == "evidence":
+        from .evidence import build_evidence
+        try:
+            manifest = build_evidence(
+                root, a.out, use_git=not a.no_git, max_files=a.max_files
+            )
+            _out({
+                "out": str(Path(a.out).resolve()),
+                "ok": manifest["ok"],
+                "warnings": manifest["warnings"],
+                "files": manifest["files"]["count"],
+            })
+            return 0
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return 1
 
     if a.cmd == "web":
         from .web import serve

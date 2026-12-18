@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3 — 2026-12-18
+
+- Vendored core 0.8.3: evidence pack command.
+
 ## 0.8.2 — 2026-12-17
 
 - Vendored core 0.8.2: usage-aware active window and merge counts.
@@ -67,3 +71,4 @@
 
 - Initial DSH Host bundle: tool `agent_reliability`, prompt section + active rules context,
   `tools/pre-execute` auto-backup/gate hook for existing `.py` files, MIT license.
+
